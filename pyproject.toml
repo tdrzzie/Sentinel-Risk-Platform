@@ -1,0 +1,63 @@
+[project]
+name = "sentinel-risk-platform"
+version = "0.1.0"
+description = "A production-style real-time transaction risk platform built with synthetic financial data and extensible integration adapters."
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+readme = "README.md"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [
+  "apps/api/src",
+  "apps/scoring-service/src",
+  "apps/transaction-simulator/src",
+  "apps/validation-service/src",
+  "packages/canonical-schema/src",
+  "packages/connector-sdk/src",
+  "packages/risk-engine/src",
+  "packages/shared-python/src",
+]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = [
+  "apps/api/src",
+  "apps/scoring-service/src",
+  "apps/transaction-simulator/src",
+  "apps/validation-service/src",
+  "packages/canonical-schema/src",
+  "packages/connector-sdk/src",
+  "packages/risk-engine/src",
+  "packages/shared-python/src",
+  "tests",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = []
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = [
+  "apps/api/src",
+  "apps/scoring-service/src",
+  "apps/transaction-simulator/src",
+  "apps/validation-service/src",
+  "packages/canonical-schema/src",
+  "packages/connector-sdk/src",
+  "packages/risk-engine/src",
+  "packages/shared-python/src",
+]
+
+[[tool.mypy.overrides]]
+module = ["aiokafka.*", "prometheus_client.*", "sklearn.*", "joblib.*"]
+ignore_missing_imports = true
+

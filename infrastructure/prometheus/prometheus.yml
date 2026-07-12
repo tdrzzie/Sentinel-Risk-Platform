@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 10s
+
+scrape_configs:
+  - job_name: sentinelrisk-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
+
+  - job_name: sentinelrisk-validation-service
+    static_configs:
+      - targets: ["validation-service:9101"]
+
+  - job_name: sentinelrisk-scoring-service
+    static_configs:
+      - targets: ["scoring-service:9102"]
+

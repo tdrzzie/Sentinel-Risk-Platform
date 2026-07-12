@@ -1,0 +1,52 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Events Received",
+      "targets": [
+        {
+          "expr": "sum(sentinelrisk_events_received_total)"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 0 }
+    },
+    {
+      "type": "stat",
+      "title": "Events Scored",
+      "targets": [
+        {
+          "expr": "sum(sentinelrisk_events_scored_total)"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 0 }
+    },
+    {
+      "type": "stat",
+      "title": "Alerts Generated",
+      "targets": [
+        {
+          "expr": "sum(sentinelrisk_alerts_generated_total)"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 }
+    },
+    {
+      "type": "stat",
+      "title": "Dead Letters",
+      "targets": [
+        {
+          "expr": "sum(sentinelrisk_dead_letter_events_total)"
+        }
+      ],
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 0 }
+    }
+  ],
+  "schemaVersion": 39,
+  "title": "SentinelRisk Overview",
+  "version": 1
+}
+

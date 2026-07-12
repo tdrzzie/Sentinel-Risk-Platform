@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+from sentinelrisk.canonical.serialization import parse_transaction
+from sentinelrisk.shared.database import (
+    make_engine,
+    make_session_factory,
+    persist_dead_letter,
+)
+from sentinelrisk.shared.kafka import consume_forever, publish_event, run
+from sentinelrisk.shared.logging import configure_logging, logger_for
+from sentinelrisk.shared.metrics import DEAD_LETTER_EVENTS, SCORING_FAILURES, start_metrics_server
+from sentinelrisk.shared.processing import TransactionProcessor
+from sentinelrisk.shared.settings import get_settings
+
+SERVICE_NAME = "scoring-service"
+settings = get_settings()
+configure_logging(SERVICE_NAME, settings.log_level)
+logger = logger_for(SERVICE_NAME)
+engine = make_engine(settings.database_url)
+SessionLocal = make_session_factory(engine)
+processor = TransactionProcessor()
+
+
+async def handle_validated_event(payload: dict[str, Any], key: str | None) -> None:
+    raw_metadata = payload.get("metadata")
+    metadata: dict[str, Any] = raw_metadata if isinstance(raw_metadata, dict) else {}
+    correlation_id = str(metadata.get("correlationId") or uuid4())
+    try:
+        transaction = parse_transaction(payload)
+        idempotency_key = None
+        raw_key = transaction.metadata.get("idempotencyKey")
+        idempotency_key = str(raw_key) if raw_key else None
+        with SessionLocal() as session:
+            result = processor.process(
+                session,
+                transaction=transaction,
+                source_adapter="kafka-scoring-service",
+                correlation_id=correlation_id,
+                idempotency_key=idempotency_key,
+                service_name=SERVICE_NAME,
+            )
+        scored_payload = {
+            "transaction": transaction.model_dump(mode="json"),
+            "risk": result.decision.risk_result.model_dump(mode="json"),
+            "duplicate": result.duplicate,
+            "correlationId": correlation_id,
+        }
+        await publish_event(
+            settings=settings,
+            topic=settings.topics.scored,
+            payload=scored_payload,
+            key=transaction.transactionId,
+        )
+        if result.decision.risk_result.riskLevel.value in {"HIGH", "CRITICAL"}:
+            await publish_event(
+                settings=settings,
+                topic=settings.topics.alerts,
+                payload={
+                    "transactionId": transaction.transactionId,
+                    "riskLevel": result.decision.risk_result.riskLevel.value,
+                    "riskScore": result.decision.risk_result.riskScore,
+                    "correlationId": correlation_id,
+                },
+                key=transaction.transactionId,
+            )
+        logger.info(
+            "scored transaction",
+            extra={
+                "correlation_id": correlation_id,
+                "transaction_id": transaction.transactionId,
+                "duplicate": result.duplicate,
+            },
+        )
+    except Exception as exc:
+        SCORING_FAILURES.labels(service=SERVICE_NAME).inc()
+        DEAD_LETTER_EVENTS.labels(service=SERVICE_NAME).inc()
+        with SessionLocal() as session:
+            persist_dead_letter(
+                session,
+                original_payload=payload,
+                failure_reason=str(exc),
+                source="kafka",
+                source_topic=settings.topics.validated,
+                processing_stage="SCORING",
+                correlation_id=correlation_id,
+            )
+            session.commit()
+        await publish_event(
+            settings=settings,
+            topic=settings.topics.dlq,
+            payload={
+                "originalPayload": payload,
+                "failureReason": str(exc),
+                "processingStage": "SCORING",
+                "correlationId": correlation_id,
+            },
+            key=key,
+        )
+        logger.exception("dead-lettered scoring event", extra={"correlation_id": correlation_id})
+
+
+async def main() -> None:
+    start_metrics_server(9102)
+    logger.info("starting scoring service", extra={"correlation_id": "-"})
+    await consume_forever(
+        settings=settings,
+        topic=settings.topics.validated,
+        group_id="sentinelrisk-scoring-service",
+        handler=handle_validated_event,
+    )
+
+
+if __name__ == "__main__":
+    run(main())

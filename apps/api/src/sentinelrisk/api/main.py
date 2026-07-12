@@ -1,0 +1,466 @@
+from __future__ import annotations
+
+from collections import defaultdict, deque
+from collections.abc import Awaitable, Callable, Generator
+from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
+from typing import Annotated, Any
+from uuid import uuid4
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from sentinelrisk.canonical.models import CanonicalBatch, CanonicalTransaction
+from sentinelrisk.canonical.risk import AlertStatus
+from sentinelrisk.canonical.serialization import transaction_to_event
+from sentinelrisk.shared.database import (
+    AlertRecord,
+    DeadLetterEventRecord,
+    ModelVersionRecord,
+    TransactionRecord,
+    alert_to_dict,
+    get_transaction_record,
+    init_database,
+    list_alert_records,
+    list_transaction_records,
+    make_engine,
+    make_session_factory,
+    risk_result_from_record,
+    transaction_detail,
+    transaction_summary,
+)
+from sentinelrisk.shared.kafka import publish_event
+from sentinelrisk.shared.logging import configure_logging, logger_for
+from sentinelrisk.shared.metrics import (
+    API_LATENCY,
+    CONTENT_TYPE_LATEST,
+    EVENTS_RECEIVED,
+    generate_latest,
+)
+from sentinelrisk.shared.processing import TransactionProcessor
+from sentinelrisk.shared.settings import get_settings
+
+settings = get_settings()
+configure_logging("api", settings.log_level)
+logger = logger_for("api")
+engine = make_engine(settings.database_url)
+SessionLocal = make_session_factory(engine)
+processor = TransactionProcessor()
+
+app = FastAPI(
+    title="SentinelRisk API",
+    description=(
+        "A production-style real-time transaction risk platform built with synthetic "
+        "financial data and extensible integration adapters."
+    ),
+    version="0.1.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+_rate_buckets: dict[str, deque[datetime]] = defaultdict(deque)
+
+
+class ErrorResponse(BaseModel):
+    errorCode: str
+    message: str
+    correlationId: str
+    timestamp: str
+    validationDetails: Any | None = None
+
+
+class IngestResponse(BaseModel):
+    transactionId: str
+    duplicate: bool
+    risk: dict[str, Any]
+
+
+class BatchIngestResponse(BaseModel):
+    accepted: int
+    results: list[IngestResponse]
+
+
+class AlertPatch(BaseModel):
+    status: AlertStatus | None = None
+    assignedTo: str | None = Field(default=None, max_length=128)
+
+
+def _correlation_id(request: Request) -> str:
+    value = getattr(request.state, "correlation_id", None)
+    return str(value or uuid4())
+
+
+def _error(
+    *,
+    request: Request,
+    status_code: int,
+    error_code: str,
+    message: str,
+    validation_details: Any | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content=ErrorResponse(
+            errorCode=error_code,
+            message=message,
+            correlationId=_correlation_id(request),
+            timestamp=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            validationDetails=validation_details,
+        ).model_dump(),
+    )
+
+
+@app.on_event("startup")
+def startup() -> None:
+    init_database(engine)
+
+
+@app.middleware("http")
+async def request_context_middleware(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    request.state.correlation_id = request.headers.get("X-Correlation-ID", str(uuid4()))
+    request.state.started_at = datetime.now(UTC)
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > 1_000_000:
+        return _error(
+            request=request,
+            status_code=HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+            error_code="REQUEST_TOO_LARGE",
+            message="Request body exceeds the configured 1 MB limit.",
+        )
+
+    client_key = request.client.host if request.client else "unknown"
+    now = datetime.now(UTC)
+    bucket = _rate_buckets[client_key]
+    while bucket and bucket[0] < now - timedelta(minutes=1):
+        bucket.popleft()
+    if request.url.path.startswith("/api/v1/") and len(bucket) >= 600:
+        return _error(
+            request=request,
+            status_code=HTTPStatus.TOO_MANY_REQUESTS,
+            error_code="RATE_LIMIT_EXCEEDED",
+            message="Rate limit exceeded for this client.",
+        )
+    bucket.append(now)
+
+    start = datetime.now(UTC)
+    response = await call_next(request)
+    elapsed = (datetime.now(UTC) - start).total_seconds()
+    API_LATENCY.labels(method=request.method, path=request.url.path).observe(elapsed)
+    response.headers["X-Correlation-ID"] = request.state.correlation_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    return _error(
+        request=request,
+        status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+        error_code="VALIDATION_ERROR",
+        message="Request validation failed.",
+        validation_details=exc.errors(),
+    )
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    return _error(
+        request=request,
+        status_code=exc.status_code,
+        error_code=str(exc.detail).upper().replace(" ", "_"),
+        message=str(exc.detail),
+    )
+
+
+def get_session() -> Generator[Session, None, None]:
+    with SessionLocal() as session:
+        yield session
+
+
+SessionDep = Annotated[Session, Depends(get_session)]
+IdempotencyKeyHeader = Annotated[str | None, Header(alias="Idempotency-Key")]
+
+
+def require_integration_key(x_api_key: str | None = Header(default=None)) -> None:
+    if settings.integration_api_keys and x_api_key not in settings.integration_api_keys:
+        raise HTTPException(
+            status_code=HTTPStatus.UNAUTHORIZED, detail="Invalid integration API key"
+        )
+
+
+def require_admin_key(x_api_key: str | None = Header(default=None)) -> None:
+    if settings.admin_api_keys and x_api_key not in settings.admin_api_keys:
+        raise HTTPException(
+            status_code=HTTPStatus.FORBIDDEN, detail="Administrative API key required"
+        )
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok", "service": "sentinelrisk-api"}
+
+
+@app.get("/ready")
+def ready(session: SessionDep) -> dict[str, str]:
+    session.execute(text("select 1"))
+    return {"status": "ready"}
+
+
+@app.get("/metrics")
+def metrics() -> Response:
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.post(
+    "/api/v1/transactions",
+    response_model=IngestResponse,
+    dependencies=[Depends(require_integration_key)],
+)
+async def ingest_transaction(
+    transaction: CanonicalTransaction,
+    request: Request,
+    session: SessionDep,
+    idempotency_key: IdempotencyKeyHeader = None,
+) -> IngestResponse:
+    EVENTS_RECEIVED.labels(service="api").inc()
+    result = processor.process(
+        session,
+        transaction=transaction,
+        source_adapter="rest-api",
+        correlation_id=_correlation_id(request),
+        idempotency_key=idempotency_key,
+        service_name="api",
+    )
+    if settings.rest_publish_raw:
+        await publish_event(
+            settings=settings,
+            topic=settings.topics.raw,
+            payload=transaction_to_event(transaction),
+            key=transaction.transactionId,
+        )
+    return IngestResponse(
+        transactionId=transaction.transactionId,
+        duplicate=result.duplicate,
+        risk=result.decision.risk_result.model_dump(mode="json"),
+    )
+
+
+@app.post(
+    "/api/v1/transactions/batch",
+    response_model=BatchIngestResponse,
+    dependencies=[Depends(require_integration_key)],
+)
+async def ingest_batch(
+    batch: CanonicalBatch,
+    request: Request,
+    session: SessionDep,
+) -> BatchIngestResponse:
+    results: list[IngestResponse] = []
+    for transaction in batch.transactions:
+        EVENTS_RECEIVED.labels(service="api").inc()
+        result = processor.process(
+            session,
+            transaction=transaction,
+            source_adapter="rest-api-batch",
+            correlation_id=_correlation_id(request),
+            service_name="api",
+        )
+        results.append(
+            IngestResponse(
+                transactionId=transaction.transactionId,
+                duplicate=result.duplicate,
+                risk=result.decision.risk_result.model_dump(mode="json"),
+            )
+        )
+    return BatchIngestResponse(accepted=len(results), results=results)
+
+
+@app.get("/api/v1/transactions")
+def list_transactions(session: SessionDep, limit: int = 100) -> dict[str, Any]:
+    safe_limit = max(1, min(limit, 500))
+    return {
+        "items": [
+            transaction_summary(record)
+            for record in list_transaction_records(session, limit=safe_limit)
+        ]
+    }
+
+
+@app.get("/api/v1/transactions/{transaction_id}")
+def get_transaction(transaction_id: str, session: SessionDep) -> dict[str, Any]:
+    record = get_transaction_record(session, transaction_id)
+    if record is None:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Transaction not found")
+    return transaction_detail(record)
+
+
+@app.get("/api/v1/transactions/{transaction_id}/risk")
+def get_transaction_risk(transaction_id: str, session: SessionDep) -> dict[str, Any]:
+    record = get_transaction_record(session, transaction_id)
+    if record is None or record.prediction is None:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Risk result not found")
+    return risk_result_from_record(record.prediction).model_dump(mode="json")
+
+
+@app.get("/api/v1/alerts")
+def list_alerts(session: SessionDep, limit: int = 100) -> dict[str, Any]:
+    safe_limit = max(1, min(limit, 500))
+    return {"items": [alert_to_dict(alert) for alert in list_alert_records(session, safe_limit)]}
+
+
+@app.get("/api/v1/alerts/{alert_id}")
+def get_alert(alert_id: str, session: SessionDep) -> dict[str, Any]:
+    alert = session.get(AlertRecord, alert_id)
+    if alert is None:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Alert not found")
+    return alert_to_dict(alert)
+
+
+@app.patch("/api/v1/alerts/{alert_id}")
+def update_alert(
+    alert_id: str,
+    patch: AlertPatch,
+    session: SessionDep,
+) -> dict[str, Any]:
+    alert = session.get(AlertRecord, alert_id)
+    if alert is None:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Alert not found")
+    if patch.status is not None:
+        alert.status = patch.status.value
+    if patch.assignedTo is not None:
+        alert.assigned_to = patch.assignedTo
+    session.commit()
+    return alert_to_dict(alert)
+
+
+@app.get("/api/v1/models")
+def list_models(session: SessionDep) -> dict[str, Any]:
+    models = session.scalars(
+        select(ModelVersionRecord).order_by(ModelVersionRecord.created_at.desc())
+    )
+    return {
+        "items": [
+            {
+                "name": model.name,
+                "version": model.version,
+                "status": model.status,
+                "metrics": model.metrics_json,
+                "createdAt": model.created_at.isoformat(),
+            }
+            for model in models
+        ]
+    }
+
+
+@app.get("/api/v1/models/active")
+def active_model(session: SessionDep) -> dict[str, Any]:
+    model = session.scalar(
+        select(ModelVersionRecord).where(ModelVersionRecord.status == "ACTIVE").limit(1)
+    )
+    if model is None:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Active model not found")
+    return {
+        "name": model.name,
+        "version": model.version,
+        "status": model.status,
+        "metrics": model.metrics_json,
+    }
+
+
+@app.post("/api/v1/models/{model_version}/validate", dependencies=[Depends(require_admin_key)])
+def validate_model(model_version: str) -> dict[str, Any]:
+    return {
+        "modelVersion": model_version,
+        "status": "DEFERRED",
+        "message": "Controlled model validation is part of the Phase 2 MLflow workflow.",
+    }
+
+
+@app.post("/api/v1/models/{model_version}/promote", dependencies=[Depends(require_admin_key)])
+def promote_model(model_version: str) -> dict[str, Any]:
+    raise HTTPException(
+        status_code=HTTPStatus.NOT_IMPLEMENTED,
+        detail=f"Model promotion for {model_version} is deferred to Phase 2.",
+    )
+
+
+@app.post("/api/v1/models/{model_version}/rollback", dependencies=[Depends(require_admin_key)])
+def rollback_model(model_version: str) -> dict[str, Any]:
+    raise HTTPException(
+        status_code=HTTPStatus.NOT_IMPLEMENTED,
+        detail=f"Model rollback for {model_version} is deferred to Phase 2.",
+    )
+
+
+@app.get("/api/v1/system/status")
+def system_status(session: SessionDep) -> dict[str, Any]:
+    return {
+        "environment": settings.environment,
+        "topics": settings.topics.__dict__,
+        "counts": {
+            "transactions": session.scalar(select(func.count()).select_from(TransactionRecord)),
+            "alerts": session.scalar(select(func.count()).select_from(AlertRecord)),
+            "deadLetterEvents": session.scalar(
+                select(func.count()).select_from(DeadLetterEventRecord)
+            ),
+        },
+        "syntheticDemoData": True,
+    }
+
+
+@app.get("/api/v1/dead-letter-events")
+def list_dead_letter_events(session: SessionDep, limit: int = 100) -> dict[str, Any]:
+    records = session.scalars(
+        select(DeadLetterEventRecord)
+        .order_by(DeadLetterEventRecord.created_at.desc())
+        .limit(max(1, min(limit, 500)))
+    )
+    return {
+        "items": [
+            {
+                "id": record.id,
+                "failureReason": record.failure_reason,
+                "source": record.source,
+                "sourceTopic": record.source_topic,
+                "processingStage": record.processing_stage,
+                "attemptCount": record.attempt_count,
+                "correlationId": record.correlation_id,
+                "createdAt": record.created_at.isoformat(),
+                "replayedAt": record.replayed_at.isoformat() if record.replayed_at else None,
+            }
+            for record in records
+        ]
+    }
+
+
+@app.post("/api/v1/dead-letter-events/{event_id}/replay")
+async def replay_dead_letter_event(event_id: str, session: SessionDep) -> dict[str, Any]:
+    record = session.get(DeadLetterEventRecord, event_id)
+    if record is None:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Dead-letter event not found")
+    await publish_event(
+        settings=settings,
+        topic=settings.topics.raw,
+        payload=record.original_payload,
+        key=record.original_payload.get("transactionId"),
+    )
+    record.replayed_at = datetime.now(UTC)
+    session.commit()
+    return {"id": record.id, "status": "REPLAYED"}

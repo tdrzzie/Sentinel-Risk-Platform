@@ -1,0 +1,101 @@
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+.shell {
+  min-height: 100vh;
+  background: #f7f9fb;
+}
+
+.nav .MuiDrawer-paper {
+  width: 260px;
+}
+
+.navPaper {
+  border-right: 1px solid #d8dee7;
+}
+
+.brand {
+  gap: 12px;
+  min-height: 72px;
+}
+
+.main {
+  margin-left: 260px;
+  padding: 24px;
+}
+
+.topbar {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.demoBanner {
+  margin-bottom: 16px;
+}
+
+.metricsGrid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.metric,
+.section {
+  padding: 16px;
+}
+
+.chipRow,
+.wrapRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detailGrid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 16px;
+}
+
+pre {
+  background: #111827;
+  border-radius: 8px;
+  color: #e5e7eb;
+  font-size: 0.82rem;
+  margin: 12px 0 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+@media (max-width: 900px) {
+  .nav .MuiDrawer-paper {
+    width: 220px;
+  }
+
+  .main {
+    margin-left: 220px;
+    padding: 16px;
+  }
+
+  .metricsGrid,
+  .detailGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .topbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+

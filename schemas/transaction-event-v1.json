@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sentinelrisk.dev/schemas/transaction-event-v1.json",
+  "title": "SentinelRisk Canonical Transaction Event v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "transactionId",
+    "sourceSystem",
+    "organizationId",
+    "accountId",
+    "transactionType",
+    "amount",
+    "currency",
+    "channel",
+    "country",
+    "occurredAt"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "eventId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "transactionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "sourceSystem": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "organizationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "customerId": { "type": ["string", "null"], "maxLength": 128 },
+    "beneficiaryId": { "type": ["string", "null"], "maxLength": 128 },
+    "transactionType": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "amount": { "type": ["number", "string"], "exclusiveMinimum": 0 },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "channel": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "country": { "type": "string", "pattern": "^[A-Z]{2}$" },
+    "location": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "city": { "type": ["string", "null"], "maxLength": 120 },
+        "country": { "type": "string", "pattern": "^[A-Z]{2}$" },
+        "latitude": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
+        "longitude": { "type": ["number", "null"], "minimum": -180, "maximum": 180 }
+      },
+      "required": ["country"]
+    },
+    "device": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "deviceId": { "type": ["string", "null"], "maxLength": 128 },
+        "deviceType": { "type": ["string", "null"], "maxLength": 64 },
+        "ipAddress": { "type": ["string", "null"], "maxLength": 64 }
+      }
+    },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "receivedAt": { "type": ["string", "null"], "format": "date-time" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "propertyNames": { "type": "string", "maxLength": 120 }
+    }
+  }
+}
+

@@ -1,0 +1,170 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sentinelrisk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sentinelrisk}
+      POSTGRES_DB: ${POSTGRES_DB:-sentinelrisk}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sentinelrisk} -d ${POSTGRES_DB:-sentinelrisk}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redpanda:
+    image: redpandadata/redpanda:v24.3.1
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - 1G
+      - --reserve-memory
+      - 0M
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "19092:19092"
+      - "9644:9644"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster info --brokers localhost:9092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka-topics:
+    image: redpandadata/redpanda:v24.3.1
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        rpk topic create ${SENTINELRISK_TOPIC_RAW:-sentinelrisk.transactions.raw} \
+          ${SENTINELRISK_TOPIC_VALIDATED:-sentinelrisk.transactions.validated} \
+          ${SENTINELRISK_TOPIC_SCORED:-sentinelrisk.transactions.scored} \
+          ${SENTINELRISK_TOPIC_ALERTS:-sentinelrisk.alerts} \
+          ${SENTINELRISK_TOPIC_RETRY:-sentinelrisk.transactions.retry} \
+          ${SENTINELRISK_TOPIC_DLQ:-sentinelrisk.transactions.dlq} \
+          --brokers redpanda:9092 || true
+
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
+    environment:
+      SENTINELRISK_ENV: ${SENTINELRISK_ENV:-local}
+      SENTINELRISK_DATABASE_URL: ${SENTINELRISK_DATABASE_URL:-postgresql+psycopg://sentinelrisk:sentinelrisk@postgres:5432/sentinelrisk}
+      SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS: ${SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
+      SENTINELRISK_ALLOWED_ORIGINS: ${SENTINELRISK_ALLOWED_ORIGINS:-http://localhost:5173}
+      SENTINELRISK_INTEGRATION_API_KEYS: ${SENTINELRISK_INTEGRATION_API_KEYS:-demo-integration-key}
+      SENTINELRISK_ADMIN_API_KEYS: ${SENTINELRISK_ADMIN_API_KEYS:-demo-admin-key}
+      SENTINELRISK_REST_PUBLISH_RAW: ${SENTINELRISK_REST_PUBLISH_RAW:-false}
+    ports:
+      - "8000:8000"
+    command: ["sh", "-c", "alembic upgrade head && uvicorn sentinelrisk.api.main:app --host 0.0.0.0 --port 8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  validation-service:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SENTINELRISK_DATABASE_URL: ${SENTINELRISK_DATABASE_URL:-postgresql+psycopg://sentinelrisk:sentinelrisk@postgres:5432/sentinelrisk}
+      SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS: ${SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
+    ports:
+      - "9101:9101"
+    command: ["python", "-m", "sentinelrisk.validation_service.main"]
+
+  scoring-service:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SENTINELRISK_DATABASE_URL: ${SENTINELRISK_DATABASE_URL:-postgresql+psycopg://sentinelrisk:sentinelrisk@postgres:5432/sentinelrisk}
+      SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS: ${SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
+    ports:
+      - "9102:9102"
+    command: ["python", "-m", "sentinelrisk.scoring_service.main"]
+
+  transaction-simulator:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+    profiles: ["demo"]
+    depends_on:
+      kafka-topics:
+        condition: service_completed_successfully
+    environment:
+      SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS: ${SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
+      SENTINELRISK_API_BASE_URL: ${SENTINELRISK_API_BASE_URL:-http://api:8000}
+      SENTINELRISK_INTEGRATION_API_KEYS: ${SENTINELRISK_INTEGRATION_API_KEYS:-demo-integration-key}
+    command: ["python", "-m", "sentinelrisk.simulator", "--mode", "kafka", "--rate", "10"]
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/dashboard.Dockerfile
+    environment:
+      VITE_SENTINELRISK_API_URL: http://localhost:8000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+
+  prometheus:
+    image: prom/prometheus:v2.55.0
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - api
+      - validation-service
+      - scoring-service
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-sentinelrisk}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres-data:
+  redpanda-data:
+  grafana-data:

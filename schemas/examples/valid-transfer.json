@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0",
+  "eventId": "evt_01JABC123",
+  "transactionId": "txn_019283",
+  "sourceSystem": "demo-mobile-money",
+  "organizationId": "demo-organisation",
+  "accountId": "acc_2041",
+  "customerId": "customer_1024",
+  "beneficiaryId": "acc_8821",
+  "transactionType": "TRANSFER",
+  "amount": "850.50",
+  "currency": "USD",
+  "channel": "MOBILE",
+  "country": "ZW",
+  "location": {
+    "city": "Harare",
+    "country": "ZW",
+    "latitude": -17.8252,
+    "longitude": 31.0335
+  },
+  "device": {
+    "deviceId": "device_7812",
+    "deviceType": "ANDROID",
+    "ipAddress": "192.0.2.10"
+  },
+  "occurredAt": "2026-07-12T08:30:00Z",
+  "receivedAt": "2026-07-12T08:30:01Z",
+  "metadata": {
+    "reference": "demo-payment",
+    "isCrossBorder": false
+  }
+}
+
