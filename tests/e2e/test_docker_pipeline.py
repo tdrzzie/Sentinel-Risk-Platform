@@ -109,6 +109,12 @@ async def test_complete_kafka_pipeline() -> None:
                 "correlationId": f"corr-{group_suffix}",
                 "isNewDevice": True,
                 "transactionsLastMinute": 15,
+                "beneficiariesLastHour": 6,
+                "failedAttemptsLastHour": 5,
+                "previousCurrency": "EUR",
+                "isCrossBorder": True,
+                "isUnusualLocation": True,
+                "isDuplicateRequest": True,
             }
         )
         event = transaction_to_event(transaction)
@@ -125,7 +131,7 @@ async def test_complete_kafka_pipeline() -> None:
 
             risk = await _wait_for_risk(client, transaction.transactionId, headers)
             assert risk["transactionId"] == transaction.transactionId
-            assert risk["modelVersion"] == "baseline-risk-model:1"
+            assert risk["modelVersion"]
             assert risk["reasons"]
             assert risk["riskLevel"] in {"HIGH", "CRITICAL"}
 

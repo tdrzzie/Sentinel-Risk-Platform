@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 - Unreleased
+
+- Added a checkpointed PaySim-compatible CSV dataset replayer with deterministic canonical IDs.
+- Added reproducible comparison of logistic regression, random forest and histogram gradient boosting.
+- Added optional MLflow experiment logging and model registration for candidate workflows.
+- Added synthetic evaluation reports selected by PR-AUC.
+- Added persistent local MLflow tracking and artifact serving through Docker Compose.
+- Added registry-backed validation, promotion, rollback, audit records and hot model reload.
+- Added guarded SHAP explanations with model-native and score-only fallbacks.
+- Added persisted historical feature derivation while preserving original source events.
+- Added synthetic labelled evaluation metrics to the API and Models dashboard.
+
 ## 0.1.0 - Unreleased
 
 - Added Phase 1 SentinelRisk monorepo scaffold.

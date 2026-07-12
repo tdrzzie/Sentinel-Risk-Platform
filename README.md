@@ -33,7 +33,9 @@ Implemented in this repository:
 - React dashboard for synthetic demo operations
 - Unit, integration, contract and Docker end-to-end acceptance tests
 
-Deferred to later phases: dataset replay, MLflow model registry workflows, SHAP explanations, bounded retry workers, webhook signatures, connector marketplace examples, Kubernetes/cloud deployment code and measured load-test claims. The retry topic exists as a stable contract but Phase 1 does not run a retry worker.
+Deferred beyond Phase 2: bounded retry workers, webhook signatures, connector marketplace examples, Kubernetes/cloud deployment code and measured load-test claims. The retry topic exists as a stable contract but no retry worker runs yet.
+
+The `0.2.0` development line adds checkpointed dataset replay, historical features, three-candidate model comparison, persistent MLflow tracking and registry workflows, guarded SHAP/model-native explanations, controlled validation/promotion/rollback, hot model reload, and labelled evaluation metrics. See `docs/model-governance/phase-2-workflow.md`.
 
 ## Architecture
 
@@ -63,7 +65,7 @@ Core scoring code is independent of REST, Kafka and individual source systems. S
 ## Local Setup
 
 ```bash
-git clone https://github.com/<owner>/sentinel-risk-platform.git
+git clone https://github.com/tdrzzie/Sentinel-Risk-Platform.git
 cd sentinel-risk-platform
 cp .env.example .env
 docker compose up --build
@@ -76,6 +78,7 @@ Services:
 - Dashboard: http://localhost:5173
 - Prometheus: http://localhost:9090
 - Grafana: http://localhost:3000
+- MLflow: http://localhost:5000
 - Kafka-compatible bootstrap: `localhost:19092`
 
 Default demo API keys are in `.env.example`. Do not use them outside local development.
@@ -122,6 +125,10 @@ GET  /api/v1/transactions/{transaction_id}
 GET  /api/v1/transactions/{transaction_id}/risk
 GET  /api/v1/alerts
 GET  /api/v1/dead-letter-events
+GET  /api/v1/models/active/performance
+POST /api/v1/models/{registry_version}/validate
+POST /api/v1/models/{registry_version}/promote
+POST /api/v1/models/{registry_version}/rollback
 GET  /health
 GET  /ready
 GET  /metrics
@@ -209,9 +216,9 @@ The Docker suite verifies topic creation, valid scoring, invalid-event dead lett
 
 ## Known Phase 1 Limitations
 
-- Historical risk features are supplied by canonical event metadata rather than a dedicated online feature store.
+- Historical risk features use up to 500 persisted account transactions rather than a dedicated online feature store.
 - The retry topic is provisioned, but bounded retries and exponential backoff are Phase 3 work.
-- Model registry promotion, rollback, MLflow and SHAP are Phase 2 work.
+- Phase 2 model promotion is intended for local governance demonstrations; production adoption still requires independent validation, approval controls and a managed artifact store.
 - Authentication uses local API keys; JWT and role-based dashboard access are not included.
 - Performance claims are intentionally omitted until repeatable load tests are measured.
 

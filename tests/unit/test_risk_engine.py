@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from sentinelrisk.canonical.risk import RecommendedAction, RiskLevel
+from sentinelrisk.canonical.risk import RecommendedAction, RiskLevel, RiskReason
 from sentinelrisk.risk.engine import RiskEngine, _recommended_action, _risk_level
 from sentinelrisk.risk.features import RiskFeatures, build_features
 from sentinelrisk.simulator.generator import Scenario, generate_transaction
@@ -17,6 +17,9 @@ class FixedScorer:
 
     def score(self, _features: RiskFeatures) -> float:
         return self.score_value
+
+    def explain(self, _features: RiskFeatures) -> list[RiskReason]:
+        return []
 
 
 def test_risk_engine_returns_reason_codes_for_high_risk_scenario() -> None:
@@ -79,3 +82,22 @@ def test_feature_calculation_uses_minor_units_and_metadata() -> None:
     assert features.amount_minor_units == transaction.amount_minor_units
     assert features.amount_to_average_ratio == transaction.amount_minor_units / 100
     assert features.transactions_last_minute >= 9
+
+
+def test_maximal_rule_signal_is_not_diluted_by_low_model_score() -> None:
+    transaction = generate_transaction(Scenario.BALANCE_ANOMALY)
+    transaction.metadata.update(
+        {
+            "isNewDevice": True,
+            "transactionsLastMinute": 20,
+            "beneficiariesLastHour": 7,
+            "failedAttemptsLastHour": 5,
+            "previousCurrency": "EUR",
+            "isCrossBorder": True,
+            "isUnusualLocation": True,
+            "isDuplicateRequest": True,
+        }
+    )
+    result = RiskEngine(model_scorer=FixedScorer(0)).score(transaction)
+    assert result.riskScore == 100
+    assert result.riskLevel == RiskLevel.CRITICAL

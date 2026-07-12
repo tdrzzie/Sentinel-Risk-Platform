@@ -88,3 +88,14 @@ export interface ActiveModel {
   metrics: Record<string, unknown>;
 }
 
+export interface ModelPerformance {
+  sampleSize: number;
+  positiveLabels: number;
+  threshold: string;
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+  falsePositiveRate: number | null;
+  confusionMatrix: Record<string, number>;
+  syntheticLabelsOnly: boolean;
+}

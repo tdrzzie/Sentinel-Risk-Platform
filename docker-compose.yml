@@ -61,6 +61,34 @@ services:
           ${SENTINELRISK_TOPIC_DLQ:-sentinelrisk.transactions.dlq} \
           --brokers redpanda:9092 || true
 
+  mlflow:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+    command:
+      [
+        "mlflow",
+        "server",
+        "--backend-store-uri",
+        "sqlite:////mlflow/mlflow.db",
+        "--artifacts-destination",
+        "/mlflow/artifacts",
+        "--serve-artifacts",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "5000",
+      ]
+    volumes:
+      - mlflow-data:/mlflow
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
   api:
     build:
       context: .
@@ -70,6 +98,8 @@ services:
         condition: service_healthy
       kafka-topics:
         condition: service_completed_successfully
+      mlflow:
+        condition: service_healthy
     environment:
       SENTINELRISK_ENV: ${SENTINELRISK_ENV:-local}
       SENTINELRISK_DATABASE_URL: ${SENTINELRISK_DATABASE_URL:-postgresql+psycopg://sentinelrisk:sentinelrisk@postgres:5432/sentinelrisk}
@@ -80,6 +110,13 @@ services:
       SENTINELRISK_REST_PUBLISH_RAW: ${SENTINELRISK_REST_PUBLISH_RAW:-false}
       SENTINELRISK_MODEL_ARTIFACT_PATH: ${SENTINELRISK_MODEL_ARTIFACT_PATH:-/app/ml/models/baseline-risk-model.joblib}
       SENTINELRISK_MODEL_MANIFEST_PATH: ${SENTINELRISK_MODEL_MANIFEST_PATH:-/app/ml/models/baseline-risk-model.json}
+      SENTINELRISK_ACTIVE_MODEL_MANIFEST_PATH: ${SENTINELRISK_ACTIVE_MODEL_MANIFEST_PATH:-/models/active/manifest.json}
+      SENTINELRISK_PROMOTED_MODEL_DIR: ${SENTINELRISK_PROMOTED_MODEL_DIR:-/models/active}
+      SENTINELRISK_MLFLOW_TRACKING_URI: ${SENTINELRISK_MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      SENTINELRISK_MLFLOW_MODEL_NAME: ${SENTINELRISK_MLFLOW_MODEL_NAME:-sentinelrisk-transaction-risk}
+      SENTINELRISK_MINIMUM_PR_AUC: ${SENTINELRISK_MINIMUM_PR_AUC:-0.10}
+    volumes:
+      - promoted-models:/models/active
     ports:
       - "8000:8000"
     command: ["sh", "-c", "alembic upgrade head && uvicorn sentinelrisk.api.main:app --host 0.0.0.0 --port 8000"]
@@ -115,9 +152,28 @@ services:
       SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS: ${SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
       SENTINELRISK_MODEL_ARTIFACT_PATH: ${SENTINELRISK_MODEL_ARTIFACT_PATH:-/app/ml/models/baseline-risk-model.joblib}
       SENTINELRISK_MODEL_MANIFEST_PATH: ${SENTINELRISK_MODEL_MANIFEST_PATH:-/app/ml/models/baseline-risk-model.json}
+      SENTINELRISK_ACTIVE_MODEL_MANIFEST_PATH: ${SENTINELRISK_ACTIVE_MODEL_MANIFEST_PATH:-/models/active/manifest.json}
+    volumes:
+      - promoted-models:/models/active
     ports:
       - "9102:9102"
     command: ["python", "-m", "sentinelrisk.scoring_service.main"]
+
+  retry-service:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS: ${SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
+      SENTINELRISK_RETRY_MAX_ATTEMPTS: ${SENTINELRISK_RETRY_MAX_ATTEMPTS:-3}
+      SENTINELRISK_RETRY_BASE_DELAY_SECONDS: ${SENTINELRISK_RETRY_BASE_DELAY_SECONDS:-1}
+      SENTINELRISK_RETRY_MAX_DELAY_SECONDS: ${SENTINELRISK_RETRY_MAX_DELAY_SECONDS:-30}
+    ports:
+      - "9103:9103"
+    command: ["python", "-m", "sentinelrisk.retry_service.main"]
 
   transaction-simulator:
     build:
@@ -132,6 +188,31 @@ services:
       SENTINELRISK_API_BASE_URL: ${SENTINELRISK_API_BASE_URL:-http://api:8000}
       SENTINELRISK_INTEGRATION_API_KEYS: ${SENTINELRISK_INTEGRATION_API_KEYS:-demo-integration-key}
     command: ["python", "-m", "sentinelrisk.simulator", "--mode", "kafka", "--rate", "10"]
+
+  dataset-replayer:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+    profiles: ["replay"]
+    depends_on:
+      kafka-topics:
+        condition: service_completed_successfully
+    environment:
+      SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS: ${SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
+      SENTINELRISK_DATASET_PATH: ${SENTINELRISK_DATASET_PATH:-/data/transactions.csv}
+      SENTINELRISK_REPLAY_CHECKPOINT: /state/checkpoint.json
+    volumes:
+      - ${SENTINELRISK_DATASET_DIR:-./data}:/data:ro
+      - dataset-replayer-state:/state
+    command:
+      [
+        "python",
+        "-m",
+        "sentinelrisk.dataset_replayer",
+        "--resume",
+        "--rate",
+        "${SENTINELRISK_REPLAY_RATE:-10}",
+      ]
 
   dashboard:
     build:
@@ -154,6 +235,7 @@ services:
       - api
       - validation-service
       - scoring-service
+      - retry-service
 
   grafana:
     image: grafana/grafana:11.3.0
@@ -172,3 +254,6 @@ volumes:
   postgres-data:
   redpanda-data:
   grafana-data:
+  dataset-replayer-state:
+  mlflow-data:
+  promoted-models:

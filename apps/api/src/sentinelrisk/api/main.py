@@ -24,6 +24,7 @@ from sentinelrisk.risk.engine import RiskEngine
 from sentinelrisk.risk.ml_model import load_model_scorer
 from sentinelrisk.shared.database import (
     AlertRecord,
+    AuditEventRecord,
     DeadLetterEventRecord,
     ModelVersionRecord,
     ProcessingAttemptRecord,
@@ -47,6 +48,11 @@ from sentinelrisk.shared.metrics import (
     EVENTS_RECEIVED,
     generate_latest,
 )
+from sentinelrisk.shared.model_registry import (
+    ModelRegistryError,
+    activate_candidate,
+    validate_candidate,
+)
 from sentinelrisk.shared.processing import TransactionProcessor
 from sentinelrisk.shared.settings import get_settings
 
@@ -56,7 +62,11 @@ logger = logger_for("api")
 engine = make_engine(settings.database_url)
 SessionLocal = make_session_factory(engine)
 processor = TransactionProcessor(
-    RiskEngine(model_scorer=load_model_scorer(settings.model_artifact_path))
+    RiskEngine(
+        model_scorer=load_model_scorer(
+            settings.model_artifact_path, settings.active_model_manifest_path
+        )
+    )
 )
 
 
@@ -431,29 +441,200 @@ def active_model(session: SessionDep) -> dict[str, Any]:
     }
 
 
-@app.post("/api/v1/models/{model_version}/validate", dependencies=[Depends(require_admin_key)])
-def validate_model(model_version: str) -> dict[str, Any]:
+@app.get("/api/v1/models/active/performance")
+def active_model_performance(session: SessionDep) -> dict[str, Any]:
+    labelled = list(
+        session.scalars(select(TransactionRecord).where(TransactionRecord.prediction.has()))
+    )
+    observations = [
+        (
+            bool(record.metadata_json["isFraudLabel"]),
+            record.prediction is not None and record.prediction.risk_level in {"HIGH", "CRITICAL"},
+        )
+        for record in labelled
+        if isinstance(record.metadata_json.get("isFraudLabel"), bool)
+    ]
+    true_positive = sum(label and predicted for label, predicted in observations)
+    false_positive = sum(not label and predicted for label, predicted in observations)
+    true_negative = sum(not label and not predicted for label, predicted in observations)
+    false_negative = sum(label and not predicted for label, predicted in observations)
+    precision_denominator = true_positive + false_positive
+    recall_denominator = true_positive + false_negative
+    precision = true_positive / precision_denominator if precision_denominator else None
+    recall = true_positive / recall_denominator if recall_denominator else None
+    f1 = (
+        2 * precision * recall / (precision + recall)
+        if precision is not None and recall is not None and precision + recall
+        else None
+    )
+    false_positive_denominator = false_positive + true_negative
+    false_positive_rate = (
+        false_positive / false_positive_denominator if false_positive_denominator else None
+    )
     return {
-        "modelVersion": model_version,
-        "status": "DEFERRED",
-        "message": "Controlled model validation is part of the Phase 2 MLflow workflow.",
+        "sampleSize": len(observations),
+        "positiveLabels": sum(label for label, _predicted in observations),
+        "threshold": "HIGH_OR_CRITICAL",
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "falsePositiveRate": false_positive_rate,
+        "confusionMatrix": {
+            "truePositive": true_positive,
+            "falsePositive": false_positive,
+            "trueNegative": true_negative,
+            "falseNegative": false_negative,
+        },
+        "syntheticLabelsOnly": True,
+    }
+
+
+def _upsert_model_record(
+    session: Session, *, version: str, status: str, details: dict[str, Any]
+) -> ModelVersionRecord:
+    record = session.scalar(
+        select(ModelVersionRecord).where(
+            ModelVersionRecord.name == settings.mlflow_model_name,
+            ModelVersionRecord.version == version,
+        )
+    )
+    if record is None:
+        record = ModelVersionRecord(
+            name=settings.mlflow_model_name,
+            version=version,
+            status=status,
+            metrics_json=details,
+        )
+        session.add(record)
+    else:
+        record.status = status
+        record.metrics_json = details
+    return record
+
+
+def _validate_registry_candidate(model_version: str) -> Any:
+    try:
+        return validate_candidate(settings, model_version)
+    except ModelRegistryError as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+
+@app.post("/api/v1/models/{model_version}/validate", dependencies=[Depends(require_admin_key)])
+def validate_model(model_version: str, request: Request, session: SessionDep) -> dict[str, Any]:
+    candidate = _validate_registry_candidate(model_version)
+    details = {
+        "runId": candidate.run_id,
+        "source": candidate.source,
+        "metrics": candidate.metrics,
+        "tags": candidate.tags,
+    }
+    _upsert_model_record(session, version=candidate.version, status="VALIDATED", details=details)
+    session.add(
+        AuditEventRecord(
+            actor="admin-api-key",
+            action="MODEL_VALIDATED",
+            resource_type="MODEL_VERSION",
+            resource_id=candidate.version,
+            details_json=details,
+            correlation_id=_correlation_id(request),
+        )
+    )
+    session.commit()
+    return {
+        "modelVersion": candidate.version,
+        "status": "VALIDATED",
+        "metrics": candidate.metrics,
+        "datasetVersion": candidate.tags["dataset_version"],
+        "featureSetVersion": candidate.tags["feature_set_version"],
     }
 
 
 @app.post("/api/v1/models/{model_version}/promote", dependencies=[Depends(require_admin_key)])
-def promote_model(model_version: str) -> dict[str, Any]:
-    raise HTTPException(
-        status_code=HTTPStatus.NOT_IMPLEMENTED,
-        detail=f"Model promotion for {model_version} is deferred to Phase 2.",
+def promote_model(model_version: str, request: Request, session: SessionDep) -> dict[str, Any]:
+    candidate = _validate_registry_candidate(model_version)
+    try:
+        manifest_path = activate_candidate(settings, candidate)
+    except ModelRegistryError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_GATEWAY, detail=str(exc)) from exc
+    for active in session.scalars(
+        select(ModelVersionRecord).where(ModelVersionRecord.status == "ACTIVE")
+    ):
+        active.status = "ARCHIVED"
+    details = {
+        "runId": candidate.run_id,
+        "source": candidate.source,
+        "metrics": candidate.metrics,
+        "tags": candidate.tags,
+        "manifestPath": str(manifest_path),
+    }
+    _upsert_model_record(session, version=candidate.version, status="ACTIVE", details=details)
+    session.add(
+        AuditEventRecord(
+            actor="admin-api-key",
+            action="MODEL_PROMOTED",
+            resource_type="MODEL_VERSION",
+            resource_id=candidate.version,
+            details_json=details,
+            correlation_id=_correlation_id(request),
+        )
     )
+    session.commit()
+    return {
+        "modelVersion": candidate.version,
+        "runtimeModelVersion": candidate.runtime_version,
+        "status": "ACTIVE",
+    }
 
 
 @app.post("/api/v1/models/{model_version}/rollback", dependencies=[Depends(require_admin_key)])
-def rollback_model(model_version: str) -> dict[str, Any]:
-    raise HTTPException(
-        status_code=HTTPStatus.NOT_IMPLEMENTED,
-        detail=f"Model rollback for {model_version} is deferred to Phase 2.",
+def rollback_model(model_version: str, request: Request, session: SessionDep) -> dict[str, Any]:
+    candidate = _validate_registry_candidate(model_version)
+    known = session.scalar(
+        select(ModelVersionRecord).where(
+            ModelVersionRecord.name == settings.mlflow_model_name,
+            ModelVersionRecord.version == candidate.version,
+            ModelVersionRecord.status.in_(["ARCHIVED", "VALIDATED"]),
+        )
     )
+    if known is None:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT,
+            detail="Rollback target must be a previously validated or archived model version",
+        )
+    try:
+        manifest_path = activate_candidate(settings, candidate)
+    except ModelRegistryError as exc:
+        raise HTTPException(status_code=HTTPStatus.BAD_GATEWAY, detail=str(exc)) from exc
+    for active in session.scalars(
+        select(ModelVersionRecord).where(ModelVersionRecord.status == "ACTIVE")
+    ):
+        active.status = "ARCHIVED"
+    known.status = "ACTIVE"
+    known.metrics_json = {
+        **known.metrics_json,
+        "manifestPath": str(manifest_path),
+        "rollback": True,
+    }
+    session.add(
+        AuditEventRecord(
+            actor="admin-api-key",
+            action="MODEL_ROLLED_BACK",
+            resource_type="MODEL_VERSION",
+            resource_id=candidate.version,
+            details_json={"manifestPath": str(manifest_path)},
+            correlation_id=_correlation_id(request),
+        )
+    )
+    session.commit()
+    return {
+        "modelVersion": candidate.version,
+        "runtimeModelVersion": candidate.runtime_version,
+        "status": "ACTIVE",
+        "rollback": True,
+    }
 
 
 @app.get("/api/v1/system/status")

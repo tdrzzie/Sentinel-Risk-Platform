@@ -13,6 +13,7 @@ SentinelRisk is a production-style real-time transaction risk platform built wit
 | PostgreSQL | Stores transactions, features, predictions, reason codes, alerts, processing attempts, dead-letter events, model versions, integration sources and API keys. |
 | Kafka-compatible broker | Carries raw, validated, scored, alert, retry and dead-letter event streams. Docker Compose uses Redpanda for local development. |
 | Dashboard | React/Vite operational dashboard for synthetic demo data, transactions, alerts, models, integrations and system health. |
+| MLflow | Phase 2 experiment tracking, candidate registry metadata and served model artifacts. |
 
 ## Logical Flow
 
@@ -101,6 +102,6 @@ Model promotion endpoints are intentionally documented for a later phase because
 ## Phase Plan
 
 1. Phase 1: canonical schema, REST/Kafka ingestion, validation, persistence, risk scoring, simulator, metrics, Docker Compose and tests.
-2. Phase 2: dataset replay, richer feature pipelines, MLflow tracking, SHAP explanations and model governance reports.
+2. Phase 2: checkpointed dataset replay, persisted-history features, MLflow tracking and registry, guarded SHAP/native explanations, labelled evaluation and controlled promotion/rollback.
 3. Phase 3: bounded retries, expanded Grafana dashboards, structured logging hardening and measured load testing evidence.
 4. Phase 4: connector SDK expansion, webhook adapter, external-system examples and optional cloud/event adapters.

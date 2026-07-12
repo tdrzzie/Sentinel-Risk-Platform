@@ -55,8 +55,8 @@ pnpm-debug.log*
 # ML experiment output
 mlruns/
 artifacts/
-ml/models/*.joblib
-ml/models/*.json
+ml/models/
+.replay-state/
 
 # Editors and operating systems
 .idea/

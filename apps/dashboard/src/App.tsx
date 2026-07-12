@@ -39,6 +39,7 @@ import {
   fetchAlerts,
   fetchDeadLetters,
   fetchHealth,
+  fetchModelPerformance,
   fetchSystemStatus,
   fetchTransactionDetail,
   fetchTransactions
@@ -47,6 +48,7 @@ import type {
   ActiveModel,
   AlertItem,
   DeadLetterEvent,
+  ModelPerformance,
   RiskLevel,
   SystemStatus,
   TransactionDetail,
@@ -108,18 +110,28 @@ export default function App() {
   const [deadLetters, setDeadLetters] = useState<DeadLetterEvent[]>([]);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [model, setModel] = useState<ActiveModel | null>(null);
+  const [modelPerformance, setModelPerformance] = useState<ModelPerformance | null>(null);
   const [health, setHealth] = useState<{ status: string; service: string } | null>(null);
 
   async function refresh() {
     setLoading(true);
     setError(null);
     try {
-      const [statusData, transactionData, alertData, modelData, deadLetterData, healthData] =
+      const [
+        statusData,
+        transactionData,
+        alertData,
+        modelData,
+        modelPerformanceData,
+        deadLetterData,
+        healthData
+      ] =
         await Promise.all([
           fetchSystemStatus(),
           fetchTransactions(),
           fetchAlerts(),
           fetchActiveModel(),
+          fetchModelPerformance(),
           fetchDeadLetters(),
           fetchHealth()
         ]);
@@ -127,6 +139,7 @@ export default function App() {
       setTransactions(transactionData);
       setAlerts(alertData);
       setModel(modelData);
+      setModelPerformance(modelPerformanceData);
       setDeadLetters(deadLetterData);
       setHealth(healthData);
       const nextSelected = selectedTransactionId ?? transactionData[0]?.transactionId ?? null;
@@ -277,14 +290,43 @@ export default function App() {
         {page === "alerts" && <AlertsTable alerts={alerts} />}
 
         {page === "models" && (
-          <Paper className="section" variant="outlined">
-            <Typography variant="h2">Active Model</Typography>
-            <Typography>{model ? `${model.name}:${model.version}` : "No active model reported"}</Typography>
-            <Typography variant="body2" color="text.secondary">
-              Status: {model?.status ?? "-"}
-            </Typography>
-            <pre>{JSON.stringify(model?.metrics ?? {}, null, 2)}</pre>
-          </Paper>
+          <Stack spacing={2}>
+            <Paper className="section" variant="outlined">
+              <Typography variant="h2">Active Model</Typography>
+              <Typography>
+                {model ? `${model.name}:${model.version}` : "No active model reported"}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Status: {model?.status ?? "-"}
+              </Typography>
+              <pre>{JSON.stringify(model?.metrics ?? {}, null, 2)}</pre>
+            </Paper>
+            <Paper className="section" variant="outlined">
+              <Typography variant="h2">Synthetic Label Evaluation</Typography>
+              <Typography variant="body2" color="text.secondary">
+                {modelPerformance?.sampleSize
+                  ? `${modelPerformance.sampleSize} labelled replay events at ${modelPerformance.threshold}`
+                  : "No labelled replay events are available."}
+              </Typography>
+              <Table size="small">
+                <TableBody>
+                  {[
+                    ["Precision", modelPerformance?.precision],
+                    ["Recall", modelPerformance?.recall],
+                    ["F1", modelPerformance?.f1],
+                    ["False-positive rate", modelPerformance?.falsePositiveRate]
+                  ].map(([label, value]) => (
+                    <TableRow key={String(label)}>
+                      <TableCell>{label}</TableCell>
+                      <TableCell>
+                        {typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "-"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Paper>
+          </Stack>
         )}
 
         {page === "deadletters" && <DeadLetterTable deadLetters={deadLetters} />}
@@ -498,4 +540,3 @@ function DeadLetterTable({ deadLetters }: { deadLetters: DeadLetterEvent[] }) {
     </Paper>
   );
 }
-

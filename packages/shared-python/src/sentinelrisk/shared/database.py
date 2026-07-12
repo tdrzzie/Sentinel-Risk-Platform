@@ -423,6 +423,7 @@ def persist_scored_transaction(
     session: Session,
     *,
     transaction: CanonicalTransaction,
+    feature_transaction: CanonicalTransaction | None = None,
     risk_result: RiskResult,
     source_adapter: str,
     correlation_id: str | None,
@@ -452,7 +453,7 @@ def persist_scored_transaction(
         session.add(record)
         session.flush()
 
-    features = build_features(transaction)
+    features = build_features(feature_transaction or transaction)
     if record.features is None:
         session.add(
             TransactionFeatureRecord(

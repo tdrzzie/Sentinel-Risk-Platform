@@ -17,6 +17,8 @@ Status: complete for the `0.1.0` local reference release, with automated Docker 
 
 ## Phase 2: Explainable ML
 
+Status: complete and Docker-verified on the `0.2.0` development line.
+
 - Dataset replay for appropriately licensed synthetic datasets
 - Feature engineering pipeline
 - Model comparison
@@ -27,7 +29,10 @@ Status: complete for the `0.1.0` local reference release, with automated Docker 
 
 ## Phase 3: Production-Style Reliability
 
-- Bounded retry workers with exponential backoff
+Status: in progress on the `0.3.0` development line. The bounded retry worker and
+exponential-backoff policy are implemented; remaining items require verification and completion.
+
+- Bounded retry worker with exponential backoff
 - Dead-letter replay workflows
 - Expanded Prometheus metrics and Grafana dashboards
 - Structured logging hardening

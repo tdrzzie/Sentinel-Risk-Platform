@@ -39,6 +39,21 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  machine-learning:
+    name: ML workflows and registry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ML dependencies
+        run: python -m pip install -r requirements-dev.txt -r requirements-ml.txt
+      - name: Run ML workflow tests
+        run: make test-ml
+      - name: Run model-comparison smoke test
+        run: python -m ml.training.compare_models --rows 1000
+
   end-to-end:
     name: Docker Compose end-to-end
     runs-on: ubuntu-latest
@@ -48,7 +63,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependencies
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install -r requirements-dev.txt -r requirements-ml.txt
       - name: Start Phase 1 stack
         run: docker compose up -d --build
       - name: Show service state

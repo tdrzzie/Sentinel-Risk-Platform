@@ -32,6 +32,14 @@ class Settings:
     rest_publish_raw: bool
     model_artifact_path: str | None
     model_manifest_path: str | None
+    active_model_manifest_path: str | None
+    mlflow_tracking_uri: str
+    mlflow_model_name: str
+    promoted_model_dir: str
+    minimum_pr_auc: float
+    retry_max_attempts: int
+    retry_base_delay_seconds: float
+    retry_max_delay_seconds: float
     topics: KafkaTopics
 
     @classmethod
@@ -59,6 +67,18 @@ class Settings:
             in {"1", "true", "yes"},
             model_artifact_path=os.getenv("SENTINELRISK_MODEL_ARTIFACT_PATH") or None,
             model_manifest_path=os.getenv("SENTINELRISK_MODEL_MANIFEST_PATH") or None,
+            active_model_manifest_path=os.getenv("SENTINELRISK_ACTIVE_MODEL_MANIFEST_PATH") or None,
+            mlflow_tracking_uri=os.getenv(
+                "SENTINELRISK_MLFLOW_TRACKING_URI", "http://localhost:5000"
+            ),
+            mlflow_model_name=os.getenv(
+                "SENTINELRISK_MLFLOW_MODEL_NAME", "sentinelrisk-transaction-risk"
+            ),
+            promoted_model_dir=os.getenv("SENTINELRISK_PROMOTED_MODEL_DIR", "ml/models/active"),
+            minimum_pr_auc=float(os.getenv("SENTINELRISK_MINIMUM_PR_AUC", "0.10")),
+            retry_max_attempts=int(os.getenv("SENTINELRISK_RETRY_MAX_ATTEMPTS", "3")),
+            retry_base_delay_seconds=float(os.getenv("SENTINELRISK_RETRY_BASE_DELAY_SECONDS", "1")),
+            retry_max_delay_seconds=float(os.getenv("SENTINELRISK_RETRY_MAX_DELAY_SECONDS", "30")),
             topics=topics,
         )
 

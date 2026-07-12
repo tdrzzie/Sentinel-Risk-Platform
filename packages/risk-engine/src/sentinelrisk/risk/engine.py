@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 from sentinelrisk.canonical.models import CanonicalTransaction
@@ -22,10 +23,16 @@ class RiskEngine:
         features = build_features(transaction)
         rule_outcomes = evaluate_rules(features, self.rule_config)
         model_score = self.model_scorer.score(features)
+        try:
+            model_reasons = self.model_scorer.explain(features)
+        except Exception:
+            logging.getLogger(__name__).exception("model explanation failed; scoring continues")
+            model_reasons = []
         rule_score = min(100.0, sum(outcome.reason.contribution for outcome in rule_outcomes) * 100)
-        risk_score = round(min(100.0, (model_score * 0.55) + (rule_score * 0.45)), 2)
+        blended_score = (model_score * 0.55) + (rule_score * 0.45)
+        risk_score = round(min(100.0, max(blended_score, rule_score)), 2)
 
-        reasons = [outcome.reason for outcome in rule_outcomes]
+        reasons = [outcome.reason for outcome in rule_outcomes] + model_reasons
         if not reasons:
             reasons.append(
                 RiskReason(

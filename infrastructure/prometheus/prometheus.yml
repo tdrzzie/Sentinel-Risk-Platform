@@ -15,3 +15,6 @@ scrape_configs:
     static_configs:
       - targets: ["scoring-service:9102"]
 
+  - job_name: sentinelrisk-retry-service
+    static_configs:
+      - targets: ["retry-service:9103"]

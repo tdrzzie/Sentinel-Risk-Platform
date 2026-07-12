@@ -18,3 +18,4 @@ Appropriate model-governance work before real-world adoption includes:
 
 Do not use accuracy as the primary success metric for imbalanced transaction-risk datasets.
 
+Phase 2 provides technical validation gates, explanations and rollback mechanics. These controls do not replace fairness testing, regulatory review, independent model-risk approval, production drift monitoring or organisation-specific decision thresholds.

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import func, select
 
+from sentinelrisk.canonical.risk import RiskReason
 from sentinelrisk.risk.engine import RiskEngine
 from sentinelrisk.risk.features import RiskFeatures
 from sentinelrisk.shared.database import (
@@ -25,6 +26,9 @@ class HighRiskScorer:
 
     def score(self, _features: RiskFeatures) -> float:
         return 100.0
+
+    def explain(self, _features: RiskFeatures) -> list[RiskReason]:
+        return []
 
 
 def test_duplicate_transaction_does_not_create_duplicate_prediction() -> None:

@@ -10,6 +10,8 @@ readme = "README.md"
 testpaths = ["tests"]
 pythonpath = [
   "apps/api/src",
+  "apps/dataset-replayer/src",
+  "apps/retry-service/src",
   "apps/scoring-service/src",
   "apps/transaction-simulator/src",
   "apps/validation-service/src",
@@ -28,6 +30,8 @@ line-length = 100
 target-version = "py312"
 src = [
   "apps/api/src",
+  "apps/dataset-replayer/src",
+  "apps/retry-service/src",
   "apps/scoring-service/src",
   "apps/transaction-simulator/src",
   "apps/validation-service/src",
@@ -51,6 +55,8 @@ namespace_packages = true
 explicit_package_bases = true
 mypy_path = [
   "apps/api/src",
+  "apps/dataset-replayer/src",
+  "apps/retry-service/src",
   "apps/scoring-service/src",
   "apps/transaction-simulator/src",
   "apps/validation-service/src",
@@ -61,5 +67,5 @@ mypy_path = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["aiokafka.*", "prometheus_client.*", "sklearn.*", "joblib.*"]
+module = ["aiokafka.*", "prometheus_client.*", "sklearn.*", "joblib.*", "shap.*"]
 ignore_missing_imports = true

@@ -13,8 +13,19 @@ from sentinelrisk.shared.database import (
 )
 from sentinelrisk.shared.kafka import EventPublisher, consume_forever, run
 from sentinelrisk.shared.logging import configure_logging, logger_for
-from sentinelrisk.shared.metrics import DEAD_LETTER_EVENTS, SCORING_FAILURES, start_metrics_server
+from sentinelrisk.shared.metrics import (
+    DEAD_LETTER_EVENTS,
+    RETRY_ATTEMPTS,
+    SCORING_FAILURES,
+    start_metrics_server,
+)
 from sentinelrisk.shared.processing import TransactionProcessor
+from sentinelrisk.shared.retry import (
+    RetryPolicy,
+    build_retry_envelope,
+    is_transient_failure,
+    retry_attempt,
+)
 from sentinelrisk.shared.settings import get_settings
 
 SERVICE_NAME = "scoring-service"
@@ -24,9 +35,18 @@ logger = logger_for(SERVICE_NAME)
 engine = make_engine(settings.database_url)
 SessionLocal = make_session_factory(engine)
 processor = TransactionProcessor(
-    RiskEngine(model_scorer=load_model_scorer(settings.model_artifact_path))
+    RiskEngine(
+        model_scorer=load_model_scorer(
+            settings.model_artifact_path, settings.active_model_manifest_path
+        )
+    )
 )
 publisher = EventPublisher(settings)
+retry_policy = RetryPolicy(
+    max_attempts=settings.retry_max_attempts,
+    base_delay_seconds=settings.retry_base_delay_seconds,
+    max_delay_seconds=settings.retry_max_delay_seconds,
+)
 
 
 async def handle_validated_event(payload: dict[str, Any], key: str | None) -> None:
@@ -82,6 +102,31 @@ async def handle_validated_event(payload: dict[str, Any], key: str | None) -> No
         )
     except Exception as exc:
         SCORING_FAILURES.labels(service=SERVICE_NAME).inc()
+        current_attempt = retry_attempt(payload)
+        next_attempt = current_attempt + 1
+        if is_transient_failure(exc) and next_attempt <= retry_policy.max_attempts:
+            envelope = build_retry_envelope(
+                payload=payload,
+                target_topic=settings.topics.validated,
+                processing_stage="SCORING",
+                correlation_id=correlation_id,
+                failure_reason=str(exc),
+                attempt=next_attempt,
+                policy=retry_policy,
+            )
+            await publisher.publish(topic=settings.topics.retry, payload=envelope, key=key)
+            RETRY_ATTEMPTS.labels(service=SERVICE_NAME).inc()
+            logger.warning(
+                "scheduled transient failure for retry",
+                extra={
+                    "correlation_id": correlation_id,
+                    "attempt": next_attempt,
+                    "max_attempts": retry_policy.max_attempts,
+                    "failure_type": type(exc).__name__,
+                },
+            )
+            return
+
         DEAD_LETTER_EVENTS.labels(service=SERVICE_NAME).inc()
         with SessionLocal() as session:
             persist_dead_letter(
@@ -91,6 +136,7 @@ async def handle_validated_event(payload: dict[str, Any], key: str | None) -> No
                 source="kafka",
                 source_topic=settings.topics.validated,
                 processing_stage="SCORING",
+                attempt_count=max(1, current_attempt),
                 correlation_id=correlation_id,
             )
             session.commit()
@@ -100,6 +146,7 @@ async def handle_validated_event(payload: dict[str, Any], key: str | None) -> No
                 "originalPayload": payload,
                 "failureReason": str(exc),
                 "processingStage": "SCORING",
+                "attemptCount": max(1, current_attempt),
                 "correlationId": correlation_id,
             },
             key=key,

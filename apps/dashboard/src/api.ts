@@ -3,6 +3,7 @@ import type {
   ActiveModel,
   AlertItem,
   DeadLetterEvent,
+  ModelPerformance,
   SystemStatus,
   TransactionDetail,
   TransactionSummary
@@ -40,6 +41,11 @@ export async function fetchActiveModel(): Promise<ActiveModel> {
   return response.data;
 }
 
+export async function fetchModelPerformance(): Promise<ModelPerformance> {
+  const response = await api.get<ModelPerformance>("/api/v1/models/active/performance");
+  return response.data;
+}
+
 export async function fetchDeadLetters(): Promise<DeadLetterEvent[]> {
   const response = await api.get<{ items: DeadLetterEvent[] }>("/api/v1/dead-letter-events");
   return response.data.items;
@@ -49,4 +55,3 @@ export async function fetchHealth(): Promise<{ status: string; service: string }
   const response = await api.get("/health");
   return response.data;
 }
-
