@@ -15,3 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . /app
 
+RUN python ml/training/train_baseline.py --output-dir /app/ml/models
+
+ENV SENTINELRISK_MODEL_ARTIFACT_PATH=/app/ml/models/baseline-risk-model.joblib
+ENV SENTINELRISK_MODEL_MANIFEST_PATH=/app/ml/models/baseline-risk-model.json

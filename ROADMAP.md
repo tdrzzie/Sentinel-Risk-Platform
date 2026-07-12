@@ -2,6 +2,8 @@
 
 ## Phase 1: Working Core Platform
 
+Status: complete for the `0.1.0` local reference release, with automated Docker acceptance coverage.
+
 - Canonical schema
 - Synthetic transaction generator
 - REST and Kafka ingestion
@@ -11,7 +13,7 @@
 - Baseline model score
 - Risk result API
 - Docker Compose
-- Unit and integration tests
+- Unit, integration, contract and Docker end-to-end tests
 
 ## Phase 2: Explainable ML
 
@@ -40,4 +42,3 @@
 - Connector-development guide
 - Optional Apache Fineract connector
 - Optional cloud event adapters
-

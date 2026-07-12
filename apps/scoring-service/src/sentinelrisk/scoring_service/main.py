@@ -4,12 +4,14 @@ from typing import Any
 from uuid import uuid4
 
 from sentinelrisk.canonical.serialization import parse_transaction
+from sentinelrisk.risk.engine import RiskEngine
+from sentinelrisk.risk.ml_model import load_model_scorer
 from sentinelrisk.shared.database import (
     make_engine,
     make_session_factory,
     persist_dead_letter,
 )
-from sentinelrisk.shared.kafka import consume_forever, publish_event, run
+from sentinelrisk.shared.kafka import EventPublisher, consume_forever, run
 from sentinelrisk.shared.logging import configure_logging, logger_for
 from sentinelrisk.shared.metrics import DEAD_LETTER_EVENTS, SCORING_FAILURES, start_metrics_server
 from sentinelrisk.shared.processing import TransactionProcessor
@@ -21,7 +23,10 @@ configure_logging(SERVICE_NAME, settings.log_level)
 logger = logger_for(SERVICE_NAME)
 engine = make_engine(settings.database_url)
 SessionLocal = make_session_factory(engine)
-processor = TransactionProcessor()
+processor = TransactionProcessor(
+    RiskEngine(model_scorer=load_model_scorer(settings.model_artifact_path))
+)
+publisher = EventPublisher(settings)
 
 
 async def handle_validated_event(payload: dict[str, Any], key: str | None) -> None:
@@ -48,15 +53,16 @@ async def handle_validated_event(payload: dict[str, Any], key: str | None) -> No
             "duplicate": result.duplicate,
             "correlationId": correlation_id,
         }
-        await publish_event(
-            settings=settings,
+        await publisher.publish(
             topic=settings.topics.scored,
             payload=scored_payload,
             key=transaction.transactionId,
         )
-        if result.decision.risk_result.riskLevel.value in {"HIGH", "CRITICAL"}:
-            await publish_event(
-                settings=settings,
+        if not result.duplicate and result.decision.risk_result.riskLevel.value in {
+            "HIGH",
+            "CRITICAL",
+        }:
+            await publisher.publish(
                 topic=settings.topics.alerts,
                 payload={
                     "transactionId": transaction.transactionId,
@@ -88,8 +94,7 @@ async def handle_validated_event(payload: dict[str, Any], key: str | None) -> No
                 correlation_id=correlation_id,
             )
             session.commit()
-        await publish_event(
-            settings=settings,
+        await publisher.publish(
             topic=settings.topics.dlq,
             payload={
                 "originalPayload": payload,
@@ -105,12 +110,16 @@ async def handle_validated_event(payload: dict[str, Any], key: str | None) -> No
 async def main() -> None:
     start_metrics_server(9102)
     logger.info("starting scoring service", extra={"correlation_id": "-"})
-    await consume_forever(
-        settings=settings,
-        topic=settings.topics.validated,
-        group_id="sentinelrisk-scoring-service",
-        handler=handle_validated_event,
-    )
+    await publisher.start()
+    try:
+        await consume_forever(
+            settings=settings,
+            topic=settings.topics.validated,
+            group_id="sentinelrisk-scoring-service",
+            handler=handle_validated_event,
+        )
+    finally:
+        await publisher.stop()
 
 
 if __name__ == "__main__":

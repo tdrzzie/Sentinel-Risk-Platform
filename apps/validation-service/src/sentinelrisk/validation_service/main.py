@@ -11,7 +11,7 @@ from sentinelrisk.shared.database import (
     make_session_factory,
     persist_dead_letter,
 )
-from sentinelrisk.shared.kafka import consume_forever, publish_event, run
+from sentinelrisk.shared.kafka import EventPublisher, consume_forever, run
 from sentinelrisk.shared.logging import configure_logging, logger_for
 from sentinelrisk.shared.metrics import (
     DEAD_LETTER_EVENTS,
@@ -28,17 +28,23 @@ configure_logging(SERVICE_NAME, settings.log_level)
 logger = logger_for(SERVICE_NAME)
 engine = make_engine(settings.database_url)
 SessionLocal = make_session_factory(engine)
+publisher = EventPublisher(settings)
+
+
+def _correlation_id(payload: dict[str, Any]) -> str:
+    metadata = payload.get("metadata")
+    metadata_id = metadata.get("correlationId") if isinstance(metadata, dict) else None
+    return str(metadata_id or payload.get("correlationId") or uuid4())
 
 
 async def handle_raw_event(payload: dict[str, Any], key: str | None) -> None:
-    correlation_id = str(payload.get("correlationId") or uuid4())
+    correlation_id = _correlation_id(payload)
     EVENTS_RECEIVED.labels(service=SERVICE_NAME).inc()
     try:
         transaction = parse_transaction(payload)
         event = transaction_to_event(transaction)
         event.setdefault("metadata", {})["correlationId"] = correlation_id
-        await publish_event(
-            settings=settings,
+        await publisher.publish(
             topic=settings.topics.validated,
             payload=event,
             key=transaction.transactionId,
@@ -62,8 +68,7 @@ async def handle_raw_event(payload: dict[str, Any], key: str | None) -> None:
                 correlation_id=correlation_id,
             )
             session.commit()
-        await publish_event(
-            settings=settings,
+        await publisher.publish(
             topic=settings.topics.dlq,
             payload={
                 "originalPayload": payload,
@@ -79,12 +84,16 @@ async def handle_raw_event(payload: dict[str, Any], key: str | None) -> None:
 async def main() -> None:
     start_metrics_server(9101)
     logger.info("starting validation service", extra={"correlation_id": "-"})
-    await consume_forever(
-        settings=settings,
-        topic=settings.topics.raw,
-        group_id="sentinelrisk-validation-service",
-        handler=handle_raw_event,
-    )
+    await publisher.start()
+    try:
+        await consume_forever(
+            settings=settings,
+            topic=settings.topics.raw,
+            group_id="sentinelrisk-validation-service",
+            handler=handle_raw_event,
+        )
+    finally:
+        await publisher.stop()
 
 
 if __name__ == "__main__":

@@ -94,7 +94,7 @@ Model promotion endpoints are intentionally documented for a later phase because
 ## Assumptions and Risks
 
 - Redpanda is used as the local Kafka-compatible broker. Standard Apache Kafka can be used by changing `SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS`.
-- The baseline model is an interpretable deterministic scorer with a training script for a synthetic scikit-learn baseline. It is not validated for financial decisions.
+- Docker builds a seeded Scikit-learn baseline artifact and manifest, and scoring loads that artifact by default. An interpretable deterministic scorer is an explicitly logged fallback only. Neither path is validated for financial decisions.
 - Historical features in Phase 1 are limited to event metadata and persisted transaction history needed for idempotency. Rich history windows are deferred to Phase 2 and Phase 3.
 - The dashboard is an operational demo UI and clearly labels bundled data as synthetic.
 
@@ -102,6 +102,5 @@ Model promotion endpoints are intentionally documented for a later phase because
 
 1. Phase 1: canonical schema, REST/Kafka ingestion, validation, persistence, risk scoring, simulator, metrics, Docker Compose and tests.
 2. Phase 2: dataset replay, richer feature pipelines, MLflow tracking, SHAP explanations and model governance reports.
-3. Phase 3: retries, replay operations, Grafana dashboards, structured logging hardening and load testing evidence.
+3. Phase 3: bounded retries, expanded Grafana dashboards, structured logging hardening and measured load testing evidence.
 4. Phase 4: connector SDK expansion, webhook adapter, external-system examples and optional cloud/event adapters.
-

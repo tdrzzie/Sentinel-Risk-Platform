@@ -35,3 +35,10 @@ def test_rest_ingestion_and_risk_lookup(tmp_path: Path, monkeypatch: MonkeyPatch
         risk = client.get(f"/api/v1/transactions/{transaction.transactionId}/risk")
         assert risk.status_code == 200
         assert risk.json()["transactionId"] == transaction.transactionId
+
+        invalid = client.post("/api/v1/transactions", json={"schemaVersion": "9.0"})
+        assert invalid.status_code == 422
+        error = invalid.json()
+        assert error["errorCode"] == "VALIDATION_ERROR"
+        assert error["correlationId"]
+        assert error["validationDetails"]

@@ -32,11 +32,23 @@ docker compose up --build
 
 ## Model Loading
 
-Phase 1 uses a built-in baseline scorer. To train a local scikit-learn artifact:
+Docker images train and load the seeded Phase 1 Scikit-learn artifact by default. To generate the same artifact locally:
 
 ```bash
 make train-model
 ```
+
+The artifact and metrics manifest are written under `ml/models/` and are intentionally ignored by Git. Set `SENTINELRISK_MODEL_ARTIFACT_PATH` and `SENTINELRISK_MODEL_MANIFEST_PATH` when using another location. A missing artifact produces an explicit warning and activates the deterministic fallback.
+
+## End-to-End Acceptance
+
+With the stack running, execute:
+
+```bash
+make test-docker
+```
+
+The test uses unique event IDs and does not delete local volumes. CI runs the same test against an isolated stack and removes its volumes afterward.
 
 ## Docker Networking
 
@@ -49,4 +61,3 @@ Change host ports in `docker-compose.yml` if `8000`, `5173`, `5432`, `9090`, `30
 ## Dashboard Connectivity
 
 The dashboard reads `VITE_SENTINELRISK_API_URL`. In local Compose it points to `http://localhost:8000` so the browser can call the API from the host.
-

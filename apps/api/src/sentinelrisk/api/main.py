@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -18,10 +20,13 @@ from sqlalchemy.orm import Session
 from sentinelrisk.canonical.models import CanonicalBatch, CanonicalTransaction
 from sentinelrisk.canonical.risk import AlertStatus
 from sentinelrisk.canonical.serialization import transaction_to_event
+from sentinelrisk.risk.engine import RiskEngine
+from sentinelrisk.risk.ml_model import load_model_scorer
 from sentinelrisk.shared.database import (
     AlertRecord,
     DeadLetterEventRecord,
     ModelVersionRecord,
+    ProcessingAttemptRecord,
     TransactionRecord,
     alert_to_dict,
     get_transaction_record,
@@ -50,7 +55,16 @@ configure_logging("api", settings.log_level)
 logger = logger_for("api")
 engine = make_engine(settings.database_url)
 SessionLocal = make_session_factory(engine)
-processor = TransactionProcessor()
+processor = TransactionProcessor(
+    RiskEngine(model_scorer=load_model_scorer(settings.model_artifact_path))
+)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    init_database(engine)
+    yield
+
 
 app = FastAPI(
     title="SentinelRisk API",
@@ -59,6 +73,7 @@ app = FastAPI(
         "financial data and extensible integration adapters."
     ),
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -116,14 +131,9 @@ def _error(
             message=message,
             correlationId=_correlation_id(request),
             timestamp=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            validationDetails=validation_details,
+            validationDetails=jsonable_encoder(validation_details),
         ).model_dump(),
     )
-
-
-@app.on_event("startup")
-def startup() -> None:
-    init_database(engine)
 
 
 @app.middleware("http")
@@ -186,6 +196,20 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         status_code=exc.status_code,
         error_code=str(exc.detail).upper().replace(" ", "_"),
         message=str(exc.detail),
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception(
+        "unhandled API error",
+        extra={"correlation_id": _correlation_id(request), "error_type": type(exc).__name__},
+    )
+    return _error(
+        request=request,
+        status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+        error_code="INTERNAL_SERVER_ERROR",
+        message="An unexpected error occurred.",
     )
 
 
@@ -308,7 +332,30 @@ def get_transaction(transaction_id: str, session: SessionDep) -> dict[str, Any]:
     record = get_transaction_record(session, transaction_id)
     if record is None:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Transaction not found")
-    return transaction_detail(record)
+    detail = transaction_detail(record)
+    attempts = session.scalars(
+        select(ProcessingAttemptRecord)
+        .where(
+            ProcessingAttemptRecord.transaction_id == record.transaction_id,
+            ProcessingAttemptRecord.source_system == record.source_system,
+        )
+        .order_by(ProcessingAttemptRecord.created_at.asc())
+    )
+    detail["featureSetVersion"] = (
+        record.features.feature_set_version if record.features is not None else None
+    )
+    detail["processingTimeline"] = [
+        {
+            "stage": attempt.stage,
+            "status": attempt.status,
+            "attemptCount": attempt.attempt_count,
+            "correlationId": attempt.correlation_id,
+            "timestamp": attempt.created_at.isoformat(),
+            "errorMessage": attempt.error_message,
+        }
+        for attempt in attempts
+    ]
+    return detail
 
 
 @app.get("/api/v1/transactions/{transaction_id}/risk")
@@ -450,7 +497,10 @@ def list_dead_letter_events(session: SessionDep, limit: int = 100) -> dict[str, 
     }
 
 
-@app.post("/api/v1/dead-letter-events/{event_id}/replay")
+@app.post(
+    "/api/v1/dead-letter-events/{event_id}/replay",
+    dependencies=[Depends(require_admin_key)],
+)
 async def replay_dead_letter_event(event_id: str, session: SessionDep) -> dict[str, Any]:
     record = session.get(DeadLetterEventRecord, event_id)
     if record is None:

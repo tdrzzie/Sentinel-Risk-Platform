@@ -23,3 +23,10 @@ Kafka preserves ordering only within a partition. Cross-account or cross-transac
 
 Phase 1 relies on Kafka retention and consumer lag visibility. Rich backpressure controls and lag dashboards are Phase 3 work.
 
+## Producer and Offset Safety
+
+Validation and scoring workers keep one idempotent Kafka producer open for their process lifetime. Consumers disable automatic offset commits and commit only after the handler has either completed normal processing or durably routed a permanent validation failure to PostgreSQL and the dead-letter topic. An unexpected broker, database or handler failure leaves the offset uncommitted so Kafka can redeliver it after recovery.
+
+Repeated valid deliveries are safe because PostgreSQL uniqueness constraints and application-level lookup enforce one transaction and one prediction. High-risk duplicates do not create or publish a second alert.
+
+Correlation IDs travel in canonical event metadata and are copied into scored events, alerts, processing attempts and dead-letter records.

@@ -10,6 +10,7 @@ from sentinelrisk.risk.engine import RiskEngine
 from sentinelrisk.shared.database import StoredRiskDecision, persist_scored_transaction
 from sentinelrisk.shared.metrics import (
     ALERTS_GENERATED,
+    CURRENT_MODEL_VERSION,
     DUPLICATE_EVENTS,
     EVENTS_SCORED,
     MODEL_INFERENCE_LATENCY,
@@ -28,6 +29,7 @@ class ProcessingResult:
 class TransactionProcessor:
     def __init__(self, risk_engine: RiskEngine | None = None) -> None:
         self.risk_engine = risk_engine or RiskEngine()
+        CURRENT_MODEL_VERSION.labels(version=self.risk_engine.model_scorer.model_version).set(1)
 
     def process(
         self,

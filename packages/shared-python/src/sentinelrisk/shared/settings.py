@@ -30,6 +30,8 @@ class Settings:
     admin_api_keys: list[str]
     log_level: str
     rest_publish_raw: bool
+    model_artifact_path: str | None
+    model_manifest_path: str | None
     topics: KafkaTopics
 
     @classmethod
@@ -55,6 +57,8 @@ class Settings:
             log_level=os.getenv("SENTINELRISK_LOG_LEVEL", "INFO"),
             rest_publish_raw=os.getenv("SENTINELRISK_REST_PUBLISH_RAW", "false").lower()
             in {"1", "true", "yes"},
+            model_artifact_path=os.getenv("SENTINELRISK_MODEL_ARTIFACT_PATH") or None,
+            model_manifest_path=os.getenv("SENTINELRISK_MODEL_MANIFEST_PATH") or None,
             topics=topics,
         )
 

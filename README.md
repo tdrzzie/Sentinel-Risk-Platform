@@ -25,15 +25,15 @@ Implemented in this repository:
 - Scoring service with idempotent persistence
 - Synthetic transaction simulator
 - PostgreSQL storage and Alembic migration
-- Basic rule engine and baseline model score
+- Basic rule engine and reproducibly trained Scikit-learn baseline model
 - Explainable risk responses with reason codes
 - Alerts for high and critical advisory results
 - FastAPI health, readiness, metrics and operational endpoints
 - Prometheus and Grafana local observability
 - React dashboard for synthetic demo operations
-- Unit and integration tests
+- Unit, integration, contract and Docker end-to-end acceptance tests
 
-Deferred to later phases: dataset replay, MLflow model registry workflows, SHAP explanations, full retry backoff workers, webhook signatures, connector marketplace examples, Kubernetes/cloud deployment code and measured load-test claims.
+Deferred to later phases: dataset replay, MLflow model registry workflows, SHAP explanations, bounded retry workers, webhook signatures, connector marketplace examples, Kubernetes/cloud deployment code and measured load-test claims. The retry topic exists as a stable contract but Phase 1 does not run a retry worker.
 
 ## Architecture
 
@@ -165,7 +165,7 @@ Publish canonical events to `sentinelrisk.transactions.raw`. The schema is docum
 
 ## Model Limitations
 
-Phase 1 includes a deterministic baseline model score and configurable rules. The training script in `ml/training/train_baseline.py` trains a synthetic scikit-learn baseline for experimentation, but no included model is validated for real financial decision-making. Do not use accuracy as the main metric for imbalanced transaction-risk data; prefer precision, recall, F1, ROC-AUC, PR-AUC, false-positive rate and latency.
+Phase 1 builds a reproducible Scikit-learn baseline artifact from seeded synthetic data and loads it in the API and scoring containers. A deterministic scorer is retained only as an explicitly logged fallback when no artifact is configured. The generated manifest records precision, recall, F1, ROC-AUC, PR-AUC, false-positive rate, confusion matrix and measured inference latency. No included model is validated for real financial decision-making.
 
 ## Security Considerations
 
@@ -198,7 +198,22 @@ make simulate
 python -m pytest
 ```
 
-Integration tests use SQLite for idempotency and API behavior. Docker Compose is the recommended path for exercising PostgreSQL and Kafka end to end.
+Fast tests use SQLite for idempotency and API behavior. To verify PostgreSQL and Kafka end to end against a running stack:
+
+```bash
+docker compose up -d --build
+make test-docker
+```
+
+The Docker suite verifies topic creation, valid scoring, invalid-event dead lettering, duplicate suppression, persisted features/predictions/reasons/alerts/attempts, metrics and API retrieval.
+
+## Known Phase 1 Limitations
+
+- Historical risk features are supplied by canonical event metadata rather than a dedicated online feature store.
+- The retry topic is provisioned, but bounded retries and exponential backoff are Phase 3 work.
+- Model registry promotion, rollback, MLflow and SHAP are Phase 2 work.
+- Authentication uses local API keys; JWT and role-based dashboard access are not included.
+- Performance claims are intentionally omitted until repeatable load tests are measured.
 
 ## Contributing
 
@@ -207,4 +222,3 @@ Read `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md` and `ROADMAP.md`. Go
 ## License
 
 Apache License 2.0. See `LICENSE`.
-

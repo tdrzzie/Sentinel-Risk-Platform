@@ -19,6 +19,9 @@ pythonpath = [
   "packages/shared-python/src",
 ]
 asyncio_mode = "auto"
+markers = [
+  "docker: requires a running Docker Compose SentinelRisk stack",
+]
 
 [tool.ruff]
 line-length = 100
@@ -60,4 +63,3 @@ mypy_path = [
 [[tool.mypy.overrides]]
 module = ["aiokafka.*", "prometheus_client.*", "sklearn.*", "joblib.*"]
 ignore_missing_imports = true
-

@@ -7,7 +7,7 @@ endif
 PYTHONPATH=apps/api/src$(PY_PATH_SEP)apps/scoring-service/src$(PY_PATH_SEP)apps/transaction-simulator/src$(PY_PATH_SEP)apps/validation-service/src$(PY_PATH_SEP)packages/canonical-schema/src$(PY_PATH_SEP)packages/connector-sdk/src$(PY_PATH_SEP)packages/risk-engine/src$(PY_PATH_SEP)packages/shared-python/src
 export PYTHONPATH
 
-.PHONY: setup start stop restart logs test lint format type-check train-model seed simulate load-test clean
+.PHONY: setup start stop restart logs test test-unit test-docker verify lint format type-check train-model seed simulate load-test clean
 
 setup:
 	python -m pip install -r requirements-dev.txt
@@ -27,7 +27,16 @@ logs:
 	docker compose logs -f
 
 test:
-	python -m pytest
+	python -m pytest -m "not docker"
+
+test-unit: test
+
+test-docker:
+	python scripts/run_docker_tests.py
+
+verify: lint type-check test
+	python -m ruff format --check .
+	cd apps/dashboard && npm run build
 
 lint:
 	python -m ruff check .

@@ -78,6 +78,8 @@ services:
       SENTINELRISK_INTEGRATION_API_KEYS: ${SENTINELRISK_INTEGRATION_API_KEYS:-demo-integration-key}
       SENTINELRISK_ADMIN_API_KEYS: ${SENTINELRISK_ADMIN_API_KEYS:-demo-admin-key}
       SENTINELRISK_REST_PUBLISH_RAW: ${SENTINELRISK_REST_PUBLISH_RAW:-false}
+      SENTINELRISK_MODEL_ARTIFACT_PATH: ${SENTINELRISK_MODEL_ARTIFACT_PATH:-/app/ml/models/baseline-risk-model.joblib}
+      SENTINELRISK_MODEL_MANIFEST_PATH: ${SENTINELRISK_MODEL_MANIFEST_PATH:-/app/ml/models/baseline-risk-model.json}
     ports:
       - "8000:8000"
     command: ["sh", "-c", "alembic upgrade head && uvicorn sentinelrisk.api.main:app --host 0.0.0.0 --port 8000"]
@@ -111,6 +113,8 @@ services:
     environment:
       SENTINELRISK_DATABASE_URL: ${SENTINELRISK_DATABASE_URL:-postgresql+psycopg://sentinelrisk:sentinelrisk@postgres:5432/sentinelrisk}
       SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS: ${SENTINELRISK_KAFKA_BOOTSTRAP_SERVERS:-redpanda:9092}
+      SENTINELRISK_MODEL_ARTIFACT_PATH: ${SENTINELRISK_MODEL_ARTIFACT_PATH:-/app/ml/models/baseline-risk-model.joblib}
+      SENTINELRISK_MODEL_MANIFEST_PATH: ${SENTINELRISK_MODEL_MANIFEST_PATH:-/app/ml/models/baseline-risk-model.json}
     ports:
       - "9102:9102"
     command: ["python", "-m", "sentinelrisk.scoring_service.main"]

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -339,12 +341,24 @@ def seed_reference_data(session: Session) -> None:
         )
     )
     if existing_model is None:
+        metrics: dict[str, Any] = {
+            "note": "Phase 1 deterministic fallback for synthetic demo data."
+        }
+        manifest_path = os.getenv("SENTINELRISK_MODEL_MANIFEST_PATH")
+        if manifest_path:
+            try:
+                with open(manifest_path, encoding="utf-8") as manifest_file:
+                    manifest = json.load(manifest_file)
+                if isinstance(manifest, dict) and isinstance(manifest.get("metrics"), dict):
+                    metrics = manifest["metrics"]
+            except (OSError, ValueError):
+                pass
         session.add(
             ModelVersionRecord(
                 name="baseline-risk-model",
                 version="1",
                 status="ACTIVE",
-                metrics_json={"note": "Phase 1 deterministic baseline for synthetic demo data."},
+                metrics_json=metrics,
             )
         )
 
