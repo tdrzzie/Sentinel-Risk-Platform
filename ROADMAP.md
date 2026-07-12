@@ -41,6 +41,9 @@ results describe the local reference stack only, not production capacity.
 
 ## Phase 4: Integration Ecosystem
 
+Status: complete and Docker-verified on the `0.4.0` development line. Optional provider adapters
+are reference mappings and still require deployment-specific authentication and validation.
+
 - Connector SDK expansion
 - Webhook adapter with signatures
 - Example external-system connector

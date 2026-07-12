@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager
@@ -13,13 +14,23 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from sentinelrisk.canonical.models import CanonicalBatch, CanonicalTransaction
 from sentinelrisk.canonical.risk import AlertStatus
 from sentinelrisk.canonical.serialization import transaction_to_event
+from sentinelrisk.connectors import (
+    AdapterRegistry,
+    AwsEventBridgeTransactionAdapter,
+    CloudEventsTransactionAdapter,
+    ConnectorError,
+    FineractTransactionAdapter,
+    WebhookSignatureError,
+    verify_webhook,
+)
+from sentinelrisk.connectors.examples import ExamplePaymentAdapter
 from sentinelrisk.risk.engine import RiskEngine
 from sentinelrisk.risk.ml_model import load_model_scorer
 from sentinelrisk.shared.database import (
@@ -69,6 +80,11 @@ processor = TransactionProcessor(
         )
     )
 )
+adapter_registry = AdapterRegistry()
+adapter_registry.register("example-payments", ExamplePaymentAdapter())
+adapter_registry.register("fineract", FineractTransactionAdapter())
+adapter_registry.register("cloudevents", CloudEventsTransactionAdapter())
+adapter_registry.register("aws-eventbridge", AwsEventBridgeTransactionAdapter())
 
 
 @asynccontextmanager
@@ -325,6 +341,54 @@ async def ingest_batch(
             )
         )
     return BatchIngestResponse(accepted=len(results), results=results)
+
+
+@app.post("/api/v1/webhooks/{connector_name}", response_model=IngestResponse)
+async def ingest_webhook(
+    connector_name: str,
+    request: Request,
+    session: SessionDep,
+) -> IngestResponse:
+    adapter = adapter_registry.get(connector_name)
+    secret = settings.webhook_secrets.get(connector_name)
+    if adapter is None or secret is None:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Webhook connector not found")
+    body = await request.body()
+    try:
+        verify_webhook(
+            secret=secret,
+            timestamp_header=request.headers.get("X-SentinelRisk-Timestamp", ""),
+            signature_header=request.headers.get("X-SentinelRisk-Signature", ""),
+            body=body,
+            tolerance_seconds=settings.webhook_tolerance_seconds,
+        )
+    except WebhookSignatureError as exc:
+        raise HTTPException(status_code=HTTPStatus.UNAUTHORIZED, detail=str(exc)) from exc
+    try:
+        payload = json.loads(body)
+        if not isinstance(payload, dict):
+            raise ConnectorError("webhook payload must be a JSON object")
+        transaction = adapter.to_canonical(payload)
+    except (json.JSONDecodeError, KeyError, ConnectorError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+            detail=f"Connector payload rejected: {exc}",
+        ) from exc
+
+    EVENTS_RECEIVED.labels(service=f"webhook:{connector_name}").inc()
+    result = processor.process(
+        session,
+        transaction=transaction,
+        source_adapter=f"webhook:{connector_name}",
+        correlation_id=_correlation_id(request),
+        idempotency_key=adapter.idempotency_key(payload),
+        service_name="api",
+    )
+    return IngestResponse(
+        transactionId=transaction.transactionId,
+        duplicate=result.duplicate,
+        risk=result.decision.risk_result.model_dump(mode="json"),
+    )
 
 
 @app.get("/api/v1/transactions")

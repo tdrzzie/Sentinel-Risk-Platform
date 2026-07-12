@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 
@@ -7,6 +8,16 @@ from dataclasses import dataclass
 def _csv_env(name: str, default: str = "") -> list[str]:
     raw = os.getenv(name, default)
     return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _json_string_mapping_env(name: str) -> dict[str, str]:
+    raw = os.getenv(name, "{}")
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in parsed.items()
+    ):
+        raise ValueError(f"{name} must be a JSON object with string values")
+    return parsed
 
 
 @dataclass(frozen=True)
@@ -40,6 +51,8 @@ class Settings:
     retry_max_attempts: int
     retry_base_delay_seconds: float
     retry_max_delay_seconds: float
+    webhook_secrets: dict[str, str]
+    webhook_tolerance_seconds: int
     topics: KafkaTopics
 
     @classmethod
@@ -79,6 +92,10 @@ class Settings:
             retry_max_attempts=int(os.getenv("SENTINELRISK_RETRY_MAX_ATTEMPTS", "3")),
             retry_base_delay_seconds=float(os.getenv("SENTINELRISK_RETRY_BASE_DELAY_SECONDS", "1")),
             retry_max_delay_seconds=float(os.getenv("SENTINELRISK_RETRY_MAX_DELAY_SECONDS", "30")),
+            webhook_secrets=_json_string_mapping_env("SENTINELRISK_WEBHOOK_SECRETS_JSON"),
+            webhook_tolerance_seconds=int(
+                os.getenv("SENTINELRISK_WEBHOOK_TOLERANCE_SECONDS", "300")
+            ),
             topics=topics,
         )
 

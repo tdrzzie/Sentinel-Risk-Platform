@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 - Unreleased
+
+- Expanded the connector SDK with adapter registration, payload-version validation and idempotency hooks.
+- Added timestamped HMAC-SHA256 webhook signing and constant-time signature verification.
+- Added a signed example payment webhook adapter with tamper, replay-window and idempotency tests.
+- Added reference Apache Fineract, CloudEvents 1.0 and AWS EventBridge transaction adapters.
+- Expanded connector contract tests and connector-development guidance.
+
 ## 0.3.0 - Unreleased
 
 - Added a bounded retry worker with configurable exponential backoff and exhaustion routing.

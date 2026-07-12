@@ -33,7 +33,7 @@ Implemented in this repository:
 - React dashboard for synthetic demo operations
 - Unit, integration, contract and Docker end-to-end acceptance tests
 
-Deferred beyond Phase 2: bounded retry workers, webhook signatures, connector marketplace examples, Kubernetes/cloud deployment code and measured load-test claims. The retry topic exists as a stable contract but no retry worker runs yet.
+The `0.4.0` development line completes the local connector ecosystem with signed webhook ingestion and reference mappings for Apache Fineract, CloudEvents 1.0 and AWS EventBridge. Provider deployment, account provisioning and cloud infrastructure remain deployment-specific work.
 
 The `0.2.0` development line adds checkpointed dataset replay, historical features, three-candidate model comparison, persistent MLflow tracking and registry workflows, guarded SHAP/model-native explanations, controlled validation/promotion/rollback, hot model reload, and labelled evaluation metrics. See `docs/model-governance/phase-2-workflow.md`.
 
@@ -182,7 +182,7 @@ Never log authentication secrets, complete API keys, passwords, raw access token
 
 ## Build a Connector
 
-Implement `sentinelrisk.connectors.InputAdapter` and map source payloads into `CanonicalTransaction`. Preserve source-specific fields in `metadata` and keep source-system code outside the risk engine. See `docs/integrations/building-connectors.md`.
+Implement `sentinelrisk.connectors.InputAdapter`, declare supported source versions and map payloads into `CanonicalTransaction`. The SDK includes adapter registration, idempotency hooks and timestamped HMAC webhook verification. Preserve approved source fields in `metadata` and keep source-system code outside the risk engine. See `docs/integrations/building-connectors.md`.
 
 ## Developer Commands
 
