@@ -1,52 +1,66 @@
 {
-  "annotations": {
-    "list": []
-  },
+  "annotations": { "list": [] },
   "editable": true,
   "panels": [
     {
       "type": "stat",
-      "title": "Events Received",
-      "targets": [
-        {
-          "expr": "sum(sentinelrisk_events_received_total)"
-        }
-      ],
-      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 0 }
+      "title": "Event Throughput",
+      "targets": [{ "expr": "sum(rate(sentinelrisk_events_received_total[5m]))" }],
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 }
     },
     {
       "type": "stat",
-      "title": "Events Scored",
-      "targets": [
-        {
-          "expr": "sum(sentinelrisk_events_scored_total)"
-        }
-      ],
-      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 0 }
+      "title": "Scoring Throughput",
+      "targets": [{ "expr": "sum(rate(sentinelrisk_events_scored_total[5m]))" }],
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 }
     },
     {
       "type": "stat",
-      "title": "Alerts Generated",
-      "targets": [
-        {
-          "expr": "sum(sentinelrisk_alerts_generated_total)"
-        }
-      ],
-      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 }
+      "title": "Open Retry Activity",
+      "targets": [{ "expr": "sum(sentinelrisk_retry_events_total) by (outcome)" }],
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 }
     },
     {
       "type": "stat",
       "title": "Dead Letters",
+      "targets": [{ "expr": "sum(sentinelrisk_dead_letter_events_total)" }],
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Pipeline Outcomes",
       "targets": [
-        {
-          "expr": "sum(sentinelrisk_dead_letter_events_total)"
-        }
+        { "expr": "sum(rate(sentinelrisk_retry_events_total[5m])) by (outcome)", "legendFormat": "retry {{outcome}}" },
+        { "expr": "sum(rate(sentinelrisk_dead_letter_events_total[5m])) by (service)", "legendFormat": "dlq {{service}}" },
+        { "expr": "sum(rate(sentinelrisk_dead_letter_replays_total[5m])) by (outcome)", "legendFormat": "replay {{outcome}}" }
       ],
-      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 0 }
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Latency p95",
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(sentinelrisk_api_latency_seconds_bucket[5m])) by (le))", "legendFormat": "API" },
+        { "expr": "histogram_quantile(0.95, sum(rate(sentinelrisk_model_inference_latency_seconds_bucket[5m])) by (le))", "legendFormat": "model" },
+        { "expr": "histogram_quantile(0.95, sum(rate(sentinelrisk_end_to_end_latency_seconds_bucket[5m])) by (le))", "legendFormat": "end to end" }
+      ],
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Failures and Duplicates",
+      "targets": [
+        { "expr": "sum(rate(sentinelrisk_validation_failures_total[5m])) by (service)", "legendFormat": "validation" },
+        { "expr": "sum(rate(sentinelrisk_scoring_failures_total[5m])) by (service)", "legendFormat": "scoring" },
+        { "expr": "sum(rate(sentinelrisk_database_errors_total[5m])) by (service)", "legendFormat": "database" },
+        { "expr": "sum(rate(sentinelrisk_duplicate_events_total[5m])) by (service)", "legendFormat": "duplicate" }
+      ],
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 14 }
     }
   ],
+  "refresh": "10s",
   "schemaVersion": 39,
-  "title": "SentinelRisk Overview",
-  "version": 1
+  "title": "SentinelRisk Reliability Overview",
+  "uid": "sentinelrisk-reliability",
+  "version": 2
 }
-

@@ -29,8 +29,8 @@ Status: complete and Docker-verified on the `0.2.0` development line.
 
 ## Phase 3: Production-Style Reliability
 
-Status: in progress on the `0.3.0` development line. The bounded retry worker and
-exponential-backoff policy are implemented; remaining items require verification and completion.
+Status: complete and Docker-verified on the `0.3.0` development line. Reliability and load
+results describe the local reference stack only, not production capacity.
 
 - Bounded retry worker with exponential backoff
 - Dead-letter replay workflows

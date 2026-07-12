@@ -212,15 +212,22 @@ docker compose up -d --build
 make test-docker
 ```
 
-The Docker suite verifies topic creation, valid scoring, invalid-event dead lettering, duplicate suppression, persisted features/predictions/reasons/alerts/attempts, metrics and API retrieval.
+The Docker suite verifies topic creation, valid scoring, invalid-event dead lettering, administrative replay, retry-worker republishing, duplicate suppression, persisted features/predictions/reasons/alerts/attempts, metrics and API retrieval.
+
+Phase 3 reliability behavior and the measured local load baseline are documented in
+`docs/operations/phase-3-reliability.md`. Run the same bounded workload with:
+
+```bash
+make load-test REQUESTS=100 CONCURRENCY=10
+```
 
 ## Known Phase 1 Limitations
 
 - Historical risk features use up to 500 persisted account transactions rather than a dedicated online feature store.
-- The retry topic is provisioned, but bounded retries and exponential backoff are Phase 3 work.
+- Retries are bounded and use exponential backoff, but the local retry worker sleeps per consumed partition; a production deployment should use partitioning and delayed-delivery infrastructure appropriate to its throughput target.
 - Phase 2 model promotion is intended for local governance demonstrations; production adoption still requires independent validation, approval controls and a managed artifact store.
 - Authentication uses local API keys; JWT and role-based dashboard access are not included.
-- Performance claims are intentionally omitted until repeatable load tests are measured.
+- Local load results are reference measurements only and are not production capacity claims.
 
 ## Contributing
 

@@ -6,7 +6,12 @@ from typing import Any
 
 from sentinelrisk.shared.kafka import EventPublisher, consume_forever, run
 from sentinelrisk.shared.logging import configure_logging, logger_for
-from sentinelrisk.shared.metrics import RETRY_ATTEMPTS, start_metrics_server
+from sentinelrisk.shared.metrics import (
+    DEAD_LETTER_EVENTS,
+    RETRY_ATTEMPTS,
+    RETRY_EVENTS,
+    start_metrics_server,
+)
 from sentinelrisk.shared.retry import restore_retry_payload, retry_due_at
 from sentinelrisk.shared.settings import get_settings
 
@@ -18,12 +23,35 @@ publisher = EventPublisher(settings)
 
 
 async def handle_retry_event(envelope: dict[str, Any], key: str | None) -> None:
-    payload, target_topic, attempt = restore_retry_payload(envelope)
-    delay = max(0.0, (retry_due_at(envelope) - datetime.now(UTC)).total_seconds())
+    try:
+        payload, target_topic, attempt = restore_retry_payload(envelope)
+        due_at = retry_due_at(envelope)
+    except ValueError as exc:
+        correlation_id = str(envelope.get("correlationId") or "-")
+        await publisher.publish(
+            topic=settings.topics.dlq,
+            payload={
+                "originalPayload": envelope,
+                "failureReason": str(exc),
+                "processingStage": "RETRY",
+                "correlationId": correlation_id,
+            },
+            key=key,
+        )
+        DEAD_LETTER_EVENTS.labels(service=SERVICE_NAME).inc()
+        RETRY_EVENTS.labels(service=SERVICE_NAME, outcome="invalid").inc()
+        logger.warning(
+            "dead-lettered invalid retry envelope",
+            extra={"correlation_id": correlation_id, "failure_type": type(exc).__name__},
+        )
+        return
+
+    delay = max(0.0, (due_at - datetime.now(UTC)).total_seconds())
     if delay:
         await asyncio.sleep(delay)
     await publisher.publish(topic=target_topic, payload=payload, key=key)
     RETRY_ATTEMPTS.labels(service=SERVICE_NAME).inc()
+    RETRY_EVENTS.labels(service=SERVICE_NAME, outcome="republished").inc()
     logger.info(
         "republished retry event",
         extra={

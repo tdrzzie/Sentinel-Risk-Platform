@@ -16,6 +16,7 @@ from sentinelrisk.shared.logging import configure_logging, logger_for
 from sentinelrisk.shared.metrics import (
     DEAD_LETTER_EVENTS,
     RETRY_ATTEMPTS,
+    RETRY_EVENTS,
     SCORING_FAILURES,
     start_metrics_server,
 )
@@ -116,6 +117,7 @@ async def handle_validated_event(payload: dict[str, Any], key: str | None) -> No
             )
             await publisher.publish(topic=settings.topics.retry, payload=envelope, key=key)
             RETRY_ATTEMPTS.labels(service=SERVICE_NAME).inc()
+            RETRY_EVENTS.labels(service=SERVICE_NAME, outcome="scheduled").inc()
             logger.warning(
                 "scheduled transient failure for retry",
                 extra={
@@ -128,6 +130,8 @@ async def handle_validated_event(payload: dict[str, Any], key: str | None) -> No
             return
 
         DEAD_LETTER_EVENTS.labels(service=SERVICE_NAME).inc()
+        if current_attempt:
+            RETRY_EVENTS.labels(service=SERVICE_NAME, outcome="exhausted").inc()
         with SessionLocal() as session:
             persist_dead_letter(
                 session,

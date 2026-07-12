@@ -45,6 +45,7 @@ from sentinelrisk.shared.logging import configure_logging, logger_for
 from sentinelrisk.shared.metrics import (
     API_LATENCY,
     CONTENT_TYPE_LATEST,
+    DEAD_LETTER_REPLAYS,
     EVENTS_RECEIVED,
     generate_latest,
 )
@@ -686,12 +687,35 @@ async def replay_dead_letter_event(event_id: str, session: SessionDep) -> dict[s
     record = session.get(DeadLetterEventRecord, event_id)
     if record is None:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Dead-letter event not found")
-    await publish_event(
-        settings=settings,
-        topic=settings.topics.raw,
-        payload=record.original_payload,
-        key=record.original_payload.get("transactionId"),
-    )
+    replay_topic = record.source_topic or settings.topics.raw
+    allowed_topics = {settings.topics.raw, settings.topics.validated}
+    if replay_topic not in allowed_topics:
+        replay_topic = settings.topics.raw
+    try:
+        await publish_event(
+            settings=settings,
+            topic=replay_topic,
+            payload=record.original_payload,
+            key=record.original_payload.get("transactionId"),
+        )
+    except Exception:
+        DEAD_LETTER_REPLAYS.labels(outcome="failed").inc()
+        logger.exception(
+            "dead-letter replay publish failed",
+            extra={"correlation_id": record.correlation_id or "-", "dead_letter_id": record.id},
+        )
+        raise
     record.replayed_at = datetime.now(UTC)
+    session.add(
+        AuditEventRecord(
+            actor="admin-api-key",
+            action="DEAD_LETTER_REPLAYED",
+            resource_type="DEAD_LETTER_EVENT",
+            resource_id=record.id,
+            details_json={"topic": replay_topic, "processingStage": record.processing_stage},
+            correlation_id=record.correlation_id,
+        )
+    )
     session.commit()
-    return {"id": record.id, "status": "REPLAYED"}
+    DEAD_LETTER_REPLAYS.labels(outcome="published").inc()
+    return {"id": record.id, "status": "REPLAYED", "topic": replay_topic}

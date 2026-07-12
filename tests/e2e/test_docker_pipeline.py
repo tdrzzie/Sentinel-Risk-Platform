@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 from typing import Any, cast
@@ -14,6 +15,7 @@ from aiokafka import AIOKafkaConsumer
 
 from sentinelrisk.canonical.serialization import transaction_to_event
 from sentinelrisk.shared.kafka import EventPublisher, decode_event
+from sentinelrisk.shared.retry import RetryPolicy, build_retry_envelope
 from sentinelrisk.shared.settings import Settings
 from sentinelrisk.simulator.generator import Scenario, generate_transaction
 
@@ -198,6 +200,28 @@ async def test_complete_kafka_pipeline() -> None:
             )
             assert replayed.status_code == 200
 
+            retry_transaction = generate_transaction(Scenario.HIGH_AMOUNT)
+            retry_correlation = f"retry-{group_suffix}"
+            retry_transaction.metadata["correlationId"] = retry_correlation
+            retry_event = transaction_to_event(retry_transaction)
+            retry_envelope = build_retry_envelope(
+                payload=retry_event,
+                target_topic=settings.topics.raw,
+                processing_stage="E2E_TEST",
+                correlation_id=retry_correlation,
+                failure_reason="synthetic transient failure",
+                attempt=1,
+                policy=RetryPolicy(base_delay_seconds=0),
+                now=datetime.now(UTC),
+            )
+            await publisher.publish(
+                topic=settings.topics.retry,
+                payload=retry_envelope,
+                key=retry_transaction.transactionId,
+            )
+            retried_risk = await _wait_for_risk(client, retry_transaction.transactionId, headers)
+            assert retried_risk["transactionId"] == retry_transaction.transactionId
+
             detail_response = await client.get(
                 f"/api/v1/transactions/{transaction.transactionId}", headers=headers
             )
@@ -225,9 +249,16 @@ async def test_complete_kafka_pipeline() -> None:
         async with httpx.AsyncClient(timeout=10) as client:
             validation_metrics = await client.get("http://localhost:9101/metrics")
             scoring_metrics = await client.get("http://localhost:9102/metrics")
-            assert validation_metrics.status_code == scoring_metrics.status_code == 200
+            retry_metrics = await client.get("http://localhost:9103/metrics")
+            assert (
+                validation_metrics.status_code
+                == scoring_metrics.status_code
+                == retry_metrics.status_code
+                == 200
+            )
             assert "sentinelrisk_events_validated_total" in validation_metrics.text
             assert "sentinelrisk_events_scored_total" in scoring_metrics.text
+            assert "sentinelrisk_retry_events_total" in retry_metrics.text
     finally:
         await publisher.stop()
         await asyncio.gather(scored_consumer.stop(), alert_consumer.stop(), dlq_consumer.stop())

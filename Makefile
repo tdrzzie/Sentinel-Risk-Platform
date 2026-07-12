@@ -4,7 +4,7 @@ else
 PY_PATH_SEP=:
 endif
 
-PYTHONPATH=apps/api/src$(PY_PATH_SEP)apps/dataset-replayer/src$(PY_PATH_SEP)apps/scoring-service/src$(PY_PATH_SEP)apps/transaction-simulator/src$(PY_PATH_SEP)apps/validation-service/src$(PY_PATH_SEP)packages/canonical-schema/src$(PY_PATH_SEP)packages/connector-sdk/src$(PY_PATH_SEP)packages/risk-engine/src$(PY_PATH_SEP)packages/shared-python/src
+PYTHONPATH=apps/api/src$(PY_PATH_SEP)apps/dataset-replayer/src$(PY_PATH_SEP)apps/retry-service/src$(PY_PATH_SEP)apps/scoring-service/src$(PY_PATH_SEP)apps/transaction-simulator/src$(PY_PATH_SEP)apps/validation-service/src$(PY_PATH_SEP)packages/canonical-schema/src$(PY_PATH_SEP)packages/connector-sdk/src$(PY_PATH_SEP)packages/risk-engine/src$(PY_PATH_SEP)packages/shared-python/src
 export PYTHONPATH
 
 .PHONY: setup start stop restart logs test test-unit test-ml test-docker verify lint format type-check train-model compare-models replay-dataset seed simulate load-test clean
@@ -66,7 +66,7 @@ simulate:
 	python -m sentinelrisk.simulator --mode api --rate 10 --count 100
 
 load-test:
-	python tests/load/simple_api_load.py
+	python tests/load/simple_api_load.py --requests $(or $(REQUESTS),100) --concurrency $(or $(CONCURRENCY),10) --output $(or $(OUTPUT),artifacts/load-test-report.json)
 
 clean:
 	docker compose down -v

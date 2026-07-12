@@ -62,8 +62,18 @@ SCORING_FAILURES = Counter("sentinelrisk_scoring_failures_total", "Scoring failu
 ALERTS_GENERATED = Counter("sentinelrisk_alerts_generated_total", "Alerts generated", ["service"])
 DUPLICATE_EVENTS = Counter("sentinelrisk_duplicate_events_total", "Duplicate events", ["service"])
 RETRY_ATTEMPTS = Counter("sentinelrisk_retry_attempts_total", "Retry attempts", ["service"])
+RETRY_EVENTS = Counter(
+    "sentinelrisk_retry_events_total",
+    "Retry lifecycle events",
+    ["service", "outcome"],
+)
 DEAD_LETTER_EVENTS = Counter(
     "sentinelrisk_dead_letter_events_total", "Dead-letter events", ["service"]
+)
+DEAD_LETTER_REPLAYS = Counter(
+    "sentinelrisk_dead_letter_replays_total",
+    "Dead-letter replay publish attempts",
+    ["outcome"],
 )
 API_LATENCY = Histogram("sentinelrisk_api_latency_seconds", "API latency", ["method", "path"])
 MODEL_INFERENCE_LATENCY = Histogram(
@@ -91,6 +101,7 @@ __all__ = [
     "CURRENT_MODEL_VERSION",
     "DATABASE_ERRORS",
     "DEAD_LETTER_EVENTS",
+    "DEAD_LETTER_REPLAYS",
     "DUPLICATE_EVENTS",
     "END_TO_END_LATENCY",
     "EVENTS_RECEIVED",
@@ -98,6 +109,7 @@ __all__ = [
     "EVENTS_VALIDATED",
     "MODEL_INFERENCE_LATENCY",
     "RETRY_ATTEMPTS",
+    "RETRY_EVENTS",
     "SCORING_FAILURES",
     "VALIDATION_FAILURES",
     "generate_latest",

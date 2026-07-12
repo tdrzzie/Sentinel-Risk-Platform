@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 - Unreleased
+
+- Added a bounded retry worker with configurable exponential backoff and exhaustion routing.
+- Added retry lifecycle and dead-letter replay metrics with an expanded Grafana dashboard.
+- Hardened dead-letter replay with source-topic routing, publish-before-status semantics and audit records.
+- Hardened structured service logs with UTC timestamps and default service/correlation context.
+- Added Docker acceptance coverage for retry republishing and retry-service metrics.
+- Added a concurrent API load harness with reproducible JSON reports and documented local results.
+- Retained dependency, secret, SBOM and container scans in the security workflow.
+
 ## 0.2.0 - Unreleased
 
 - Added a checkpointed PaySim-compatible CSV dataset replayer with deterministic canonical IDs.
